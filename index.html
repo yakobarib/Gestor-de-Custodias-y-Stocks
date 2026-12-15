@@ -509,6 +509,164 @@ function CategoriaTag({ categoria }) {
   return <span className="tag" style={{ background: cat.bg, color: cat.color, whiteSpace: "nowrap" }}>{cat.label}</span>;
 }
 
+// ─── DETECCIÓN DE DUPLICADOS Y DIAGNÓSTICO DE DATOS ─────────────────────────
+// Claves "normalizadas" para comparar a pesar de pequeñas diferencias de tecleo:
+// mayúsculas, espacios, guiones y ceros a la izquierda en el albarán.
+const ALBARANES_NO_VALIDOS = ["0", "-", "--", "—", "N/A", "NA", "S/A", "SA", "SIN", "SINALBARAN"];
+function claveAlbaran(s) {
+  const t = String(s || "").toUpperCase().replace(/\s+/g, "");
+  if (!t || ALBARANES_NO_VALIDOS.includes(t)) return "";
+  return /^\d+$/.test(t) ? t.replace(/^0+(?=\d)/, "") : t;
+}
+function claveRef(s) { return String(s || "").toUpperCase().replace(/[\s\-_./]/g, ""); }
+// Dos custodias son "la misma" si coinciden albarán + referencia + unidades (la fecha no cuenta).
+function claveCustodiaDup(c) {
+  const alb = claveAlbaran(c.albaran);
+  const ref = claveRef(c.referencia);
+  if (!alb || !ref) return "";
+  return alb + "|" + ref + "|" + Number(c.udsTotales);
+}
+
+// Al guardar: compara las líneas nuevas con las ya registradas y entre sí.
+function detectarDuplicadasNuevas(nuevas, existentes) {
+  const porClave = {};
+  existentes.forEach(c => { const k = claveCustodiaDup(c); if (k) (porClave[k] = porClave[k] || []).push(c); });
+  const vistas = {};
+  const res = [];
+  nuevas.forEach((l, i) => {
+    const k = claveCustodiaDup(l);
+    if (!k) return;
+    const yaGuardadas = porClave[k] || [];
+    const repetidaEn = vistas[k] !== undefined ? vistas[k] : null;
+    if (vistas[k] === undefined) vistas[k] = i;
+    if (yaGuardadas.length || repetidaEn !== null) res.push({ indice: i, linea: l, existentes: yaGuardadas, repetidaEn });
+  });
+  return res;
+}
+
+// Revisa todos los datos y devuelve una lista de categorías con sus hallazgos.
+// nivel: "error" (casi seguro un fallo), "aviso" (conviene revisar), "info" (datos incompletos).
+function diagnosticarDatos(data) {
+  if (!data) return [];
+  const custodias = data.custodias || [];
+  const entregas = data.entregas || [];
+  const prestamos = data.prestamos || [];
+  const cust = {};
+  custodias.forEach(c => { cust[c.id] = c; });
+  const agrupar = (lista, fn) => {
+    const m = {};
+    lista.forEach(x => { const k = fn(x); if (k) (m[k] = m[k] || []).push(x); });
+    return Object.values(m);
+  };
+  const distintos = (lista, fn) => [...new Set(lista.map(fn))];
+  const porCreacion = (a, b) => String(a.createdAt || "").localeCompare(String(b.createdAt || ""));
+  const cats = [];
+  const add = (id, nivel, icono, titulo, ayuda, items) => { if (items.length) cats.push({ id, nivel, icono, titulo, ayuda, items }); };
+
+  // 1. Custodias duplicadas
+  add("duplicadas", "error", "👯", "Custodias duplicadas",
+    "Mismo nº de albarán, misma referencia y mismas unidades. Suele pasar cuando dos personas registran el mismo albarán. Conserva una y elimina la sobrante.",
+    agrupar(custodias, claveCustodiaDup).filter(g => g.length > 1).map(g => {
+      const ord = g.slice().sort(porCreacion);
+      return {
+        key: "dup-" + ord[0].id, eliminable: true, custodias: ord,
+        titulo: `Albarán ${ord[0].albaran || "—"} · ${ord[0].referencia} · ${ord[0].udsTotales} uds. — registrada ${ord.length} veces`,
+      };
+    }));
+
+  // 2. Datos imposibles
+  const limiteFecha = new Date(Date.now() + 2 * 86400000).toISOString().slice(0, 10);
+  const imposibles = [];
+  custodias.forEach(c => {
+    const pr = [];
+    if (!(Number(c.udsTotales) > 0)) pr.push(`Unidades totales no válidas (${c.udsTotales})`);
+    if (Number(c.udsEntregadas) < 0) pr.push(`Unidades entregadas negativas (${c.udsEntregadas})`);
+    if (Number(c.udsEntregadas) > Number(c.udsTotales)) pr.push(`Entregadas (${c.udsEntregadas}) superan las totales (${c.udsTotales})`);
+    if (/^\d{4}-\d{2}-\d{2}/.test(c.fecha || "") && String(c.fecha).slice(0, 10) > limiteFecha) pr.push(`Fecha futura (${fmt(c.fecha)})`);
+    if (pr.length) imposibles.push({ key: "imp-" + c.id, titulo: pr.join(" · "), custodias: [c] });
+  });
+  add("imposibles", "error", "⛔", "Datos imposibles",
+    "Unidades que no pueden ser (cero, negativas, más entregadas que compradas) o fechas en el futuro.", imposibles);
+
+  // 3. Entregas y préstamos sin custodia
+  const huerfanas = [];
+  entregas.forEach(e => { if (!cust[e.custodiaId]) huerfanas.push({
+    key: "he-" + e.id,
+    titulo: `Entrega #${e.numEntrega || "—"} · ${fmt(e.fecha)} · ${e.uds} uds. · ${e.operario || "—"}`,
+    textos: ["Su custodia ya no existe (se eliminó después de entregar). Estas unidades no cuadran con ninguna custodia."],
+  }); });
+  prestamos.forEach(p => { if (!cust[p.custodiaId]) huerfanas.push({
+    key: "hp-" + p.id,
+    titulo: `Préstamo · ${fmt(p.fecha)} · ${p.uds} uds. · ${p.clienteDeutor || "—"}${p.saldado ? " · saldado" : ""}`,
+    textos: ["Su custodia ya no existe."],
+  }); });
+  add("huerfanas", "error", "🔗", "Entregas o préstamos sin custodia",
+    "Movimientos cuya custodia de origen se eliminó. Conviene revisarlos con calma antes de tocar nada.", huerfanas);
+
+  // 4. Unidades entregadas que no cuadran con las entregas y préstamos registrados
+  const sumEnt = {}, sumPre = {};
+  entregas.forEach(e => { sumEnt[e.custodiaId] = (sumEnt[e.custodiaId] || 0) + Number(e.uds || 0); });
+  prestamos.forEach(p => { if (!p.saldado) sumPre[p.custodiaId] = (sumPre[p.custodiaId] || 0) + Number(p.uds || 0); });
+  add("descuadre", "aviso", "⚖️", "Entregadas que no cuadran",
+    "Las unidades entregadas de la custodia no coinciden con la suma de sus entregas y préstamos sin saldar. Los datos antiguos importados desde Excel pueden salir aquí sin que sea un fallo.",
+    custodias.filter(c => Number(c.udsEntregadas) !== (sumEnt[c.id] || 0) + (sumPre[c.id] || 0)).map(c => ({
+      key: "des-" + c.id, custodias: [c],
+      titulo: `Marca ${c.udsEntregadas} uds. entregadas, pero entregas (${sumEnt[c.id] || 0}) + préstamos sin saldar (${sumPre[c.id] || 0}) suman ${(sumEnt[c.id] || 0) + (sumPre[c.id] || 0)}`,
+    })));
+
+  // 5. Posibles entregas repetidas
+  add("entregasRepetidas", "aviso", "🚚", "Posibles entregas repetidas",
+    "Varias entregas de la misma custodia, el mismo día, con las mismas unidades y el mismo albarán de salida. Puede ser legítimo (dos entregas iguales) o una entrega introducida dos veces.",
+    agrupar(entregas, e => e.custodiaId + "|" + String(e.fecha).slice(0, 10) + "|" + Number(e.uds) + "|" + claveAlbaran(e.albaran)).filter(g => g.length > 1).map(g => {
+      const c = cust[g[0].custodiaId];
+      return {
+        key: "er-" + g[0].id, custodias: c ? [c] : [],
+        titulo: `${c ? c.referencia + " · " : ""}${g[0].uds} uds. el ${fmt(g[0].fecha)} — ${g.length} entregas iguales`,
+        textos: g.slice().sort(porCreacion).map(e => `Entrega #${e.numEntrega || "—"} · ${e.operario || "—"} · registrada ${fmtDateTime(e.createdAt)}`),
+      };
+    }));
+
+  // 6. Mismo albarán y referencia con unidades distintas
+  add("albaranUds", "aviso", "🔢", "Misma referencia en el mismo albarán, con otras unidades",
+    "La referencia aparece varias veces en un albarán con unidades diferentes. Puede ser correcto, o un error al teclear las unidades.",
+    agrupar(custodias, c => { const a = claveAlbaran(c.albaran), r = claveRef(c.referencia); return a && r ? a + "|" + r : ""; })
+      .filter(g => g.length > 1 && distintos(g, c => Number(c.udsTotales)).length > 1).map(g => {
+        const ord = g.slice().sort(porCreacion);
+        return { key: "au-" + ord[0].id, custodias: ord, titulo: `Albarán ${ord[0].albaran} · ${ord[0].referencia} — unidades: ${ord.map(c => c.udsTotales).join(" / ")}` };
+      }));
+
+  // 7. Un albarán con varios clientes
+  add("albaranClientes", "aviso", "👥", "Un mismo albarán con varios clientes",
+    "Un nº de albarán es único: si aparece con clientes distintos, uno de los dos está mal tecleado (el albarán o el cliente).",
+    agrupar(custodias, c => claveAlbaran(c.albaran)).filter(g => distintos(g, c => String(c.cliente || "").trim().toUpperCase()).length > 1).map(g => {
+      const ord = g.slice().sort((a, b) => String(a.cliente).localeCompare(String(b.cliente)));
+      return { key: "ac-" + ord[0].id, custodias: ord, titulo: `Albarán ${ord[0].albaran} — ${distintos(ord, c => c.cliente).join(" / ")}` };
+    }));
+
+  // 8. Una referencia con categorías distintas
+  add("categoriaConflicto", "aviso", "🏷️", "Referencias con categorías distintas",
+    "La misma referencia está clasificada en más de una categoría, así que sus litros pueden sumar en la tarjeta equivocada. Corrígelo en Productos → ✏️ Editar.",
+    agrupar(custodias.filter(c => c.categoria), c => claveRef(c.referencia)).filter(g => distintos(g, c => c.categoria).length > 1).map(g => {
+      const cuenta = {};
+      g.forEach(c => { cuenta[c.categoria] = (cuenta[c.categoria] || 0) + 1; });
+      return { key: "cc-" + g[0].id, titulo: g[0].referencia, textos: [Object.entries(cuenta).map(([k, n]) => `${k} ×${n}`).join(" · ")] };
+    }));
+
+  // 9. Datos incompletos en custodias activas
+  const incompletas = [];
+  custodias.filter(c => Number(c.udsTotales) - Number(c.udsEntregadas) > 0).forEach(c => {
+    const f = [];
+    if (!claveAlbaran(c.albaran)) f.push("sin albarán");
+    if (!c.categoria) f.push("sin categoría");
+    if (!String(c.producto || "").trim()) f.push("sin descripción");
+    if (f.length) incompletas.push({ key: "inc-" + c.id, custodias: [c], titulo: f.join(" · ") });
+  });
+  add("incompletas", "info", "📝", "Datos incompletos (custodias activas)",
+    "Custodias con pendientes a las que les falta el albarán, la categoría o la descripción. Sin categoría no suman en las tarjetas del Panel de Control.", incompletas);
+
+  return cats;
+}
+
 // Estima los litros por unidad a partir del texto libre de "Descripción del
 // producto" (ej. "MDX+ 5W40 5L" → 5, "REFRIGERANTE 500ML" → 0.5). Es una
 // aproximación: si el texto no trae un patrón reconocible, cuenta como 0.
@@ -706,6 +864,10 @@ function ModalNuevaCustodia({ onClose, onSave, clientes, custodias = [] }) {
   const nuevaLinea = (almacen = "CENTRAL") => ({ key: uid(), referencia: "", producto: "", categoria: "", almacen, udsTotales: "" });
   const [lineas, setLineas] = useState(() => [nuevaLinea()]);
   const [focoKey, setFocoKey] = useState(null);
+  const [guardando, setGuardando] = useState(false);
+  const guardandoRef = useRef(false); // bloqueo inmediato: evita guardar dos veces con un doble clic
+  const marcarGuardando = v => { guardandoRef.current = v; setGuardando(v); };
+  const [avisoDup, setAvisoDup] = useState(null);
   const setLinea = (key, k, v) => setLineas(ls => ls.map(l => l.key === key ? { ...l, [k]: typeof v === "string" ? v.toUpperCase() : v } : l));
   const anadirLinea = () => {
     const nueva = nuevaLinea(lineas[lineas.length - 1].almacen);
@@ -714,7 +876,19 @@ function ModalNuevaCustodia({ onClose, onSave, clientes, custodias = [] }) {
   };
   const quitarLinea = key => setLineas(ls => ls.length > 1 ? ls.filter(l => l.key !== key) : ls);
 
-  const handleSave = () => {
+  const guardarNuevas = async (lista) => {
+    marcarGuardando(true);
+    try { await onSave(lista); } finally { marcarGuardando(false); }
+  };
+  // Botones del aviso de duplicados: cierran el aviso y guardan la lista elegida
+  const confirmarAviso = (lista) => {
+    if (guardandoRef.current) return;
+    setAvisoDup(null);
+    guardarNuevas(lista);
+  };
+
+  const handleSave = async () => {
+    if (guardandoRef.current) return;
     if (!form.cliente.trim()) { alert("Rellena el Cliente"); return; }
     if (!form.operarioCustodia.trim()) {
       alert("⚠️ Obligatorio rellenar quién hace la custodia"); return;
@@ -731,16 +905,32 @@ function ModalNuevaCustodia({ onClose, onSave, clientes, custodias = [] }) {
         alert(`Producto ${l.n}: elige la Categoría (Lubricante, Químico, Batería u Otros)`); return;
       }
     }
-    onSave(rellenas.map(l => ({
+    const nuevas = rellenas.map(l => ({
       ...form,
       referencia: l.referencia, producto: l.producto, categoria: l.categoria, almacen: l.almacen,
       udsTotales: Number(l.udsTotales), id: uid(), udsEntregadas: 0,
-    })));
+    }));
+    // Antes de guardar se consulta la base de datos (no solo lo que ya hay en pantalla),
+    // por si otra persona acaba de registrar ese mismo albarán desde otro ordenador.
+    marcarGuardando(true);
+    let dups = [];
+    try {
+      let existentes = custodias;
+      try { existentes = (await dbSelect("custodias")).map(r => fromRow(r, CUSTODIA_FIELDS)); } catch (e) { console.error(e); }
+      dups = detectarDuplicadasNuevas(nuevas, existentes);
+    } catch (e) { console.error(e); }
+    if (dups.length) {
+      setAvisoDup({ nuevas, dups: dups.map(d => ({ ...d, n: rellenas[d.indice].n, nRepetida: d.repetidaEn !== null ? rellenas[d.repetidaEn].n : null })) });
+      marcarGuardando(false);
+      return;
+    }
+    await guardarNuevas(nuevas);
   };
 
   const varias = lineas.length > 1;
 
   return (
+    <>
     <div className="modal-overlay" onClick={e => e.target === e.currentTarget && onClose()}>
       <div className="modal" style={{ maxWidth: 760 }}>
         <div className="modal-title">📦 Nueva Custodia</div>
@@ -844,12 +1034,54 @@ function ModalNuevaCustodia({ onClose, onSave, clientes, custodias = [] }) {
 
         <div className="form-actions">
           <button className="btn btn-ghost" onClick={onClose}>Cancelar</button>
-          <button className="btn btn-primary" onClick={handleSave}>
-            {varias ? `✓ Guardar ${lineas.length} custodias` : "✓ Guardar custodia"}
+          <button className="btn btn-primary" onClick={handleSave} disabled={guardando} style={guardando ? { opacity: 0.6, cursor: "wait" } : undefined}>
+            {guardando ? "Guardando…" : varias ? `✓ Guardar ${lineas.length} custodias` : "✓ Guardar custodia"}
           </button>
         </div>
       </div>
     </div>
+    {avisoDup && (() => {
+      const idxDup = new Set(avisoDup.dups.map(d => d.indice));
+      const restantes = avisoDup.nuevas.filter((_, i) => !idxDup.has(i));
+      return (
+        <div className="modal-overlay" style={{ zIndex: 210 }}>
+          <div className="modal" style={{ maxWidth: 560 }}>
+            <div style={{ textAlign: "center", marginBottom: 14 }}>
+              <div style={{ fontSize: 40, marginBottom: 8 }}>⚠️</div>
+              <div className="modal-title" style={{ fontSize: 16 }}>Posible custodia duplicada</div>
+            </div>
+            <div className="modal-sub" style={{ textAlign: "center" }}>
+              {avisoDup.dups.length === 1 ? "Este producto coincide" : "Estos productos coinciden"} (mismo albarán, referencia y unidades) con {avisoDup.dups.length === 1 ? "otro ya registrado" : "otros ya registrados"}. Puede que otra persona esté introduciendo este mismo albarán.
+            </div>
+            {avisoDup.dups.map(d => (
+              <div key={d.indice} style={{ background: "rgba(226,6,19,0.08)", border: "1px solid rgba(226,6,19,0.3)", borderRadius: 8, padding: "12px 14px", marginBottom: 10, fontFamily: "var(--mono,monospace)", fontSize: 12, color: "var(--text)" }}>
+                <div style={{ fontWeight: 700 }}>Producto {d.n} · {d.linea.referencia} · {d.linea.udsTotales} uds. · Albarán {d.linea.albaran}</div>
+                {d.existentes.map(c => (
+                  <div key={c.id} style={{ marginTop: 6, color: "var(--text-dim)" }}>
+                    Ya registrada: {c.cliente} · {fmtDateTime(c.createdAt)} · por {c.operarioCustodia || "—"} · {c.almacen}
+                  </div>
+                ))}
+                {d.nRepetida !== null && (
+                  <div style={{ marginTop: 6, color: "var(--text-dim)" }}>Repetida en este mismo formulario (igual que el Producto {d.nRepetida})</div>
+                )}
+              </div>
+            ))}
+            <div className="form-actions" style={{ justifyContent: "center", flexWrap: "wrap" }}>
+              <button className="btn btn-ghost" onClick={() => setAvisoDup(null)}>← Volver y revisar</button>
+              {restantes.length > 0 && (
+                <button className="btn btn-primary" disabled={guardando} onClick={() => confirmarAviso(restantes)}>
+                  {restantes.length === 1 ? "Guardar solo el producto no repetido" : `Guardar solo los ${restantes.length} no repetidos`}
+                </button>
+              )}
+              <button className="btn" style={{ background: "#E20613", color: "#fff" }} disabled={guardando} onClick={() => confirmarAviso(avisoDup.nuevas)}>
+                Es distinta, guardar igualmente
+              </button>
+            </div>
+          </div>
+        </div>
+      );
+    })()}
+    </>
   );
 }
 
@@ -3078,8 +3310,138 @@ function PanelConfig({ fontSize, onFontSize, onClose, data, onChangePassword }) 
   );
 }
 
+// ─── PESTAÑA DIAGNÓSTICO ─────────────────────────────────────────────────────
+const NIVELES_DIAG = {
+  error: { label: "ERROR",   tag: "tag-red",    color: "#E20613" },
+  aviso: { label: "REVISAR", tag: "tag-orange", color: "#ff8c00" },
+  info:  { label: "INFO",    tag: "tag-blue",   color: "var(--blue2)" },
+};
+const MAX_ITEMS_DIAG = 60;
+
+function TabDiagnostico({ data, diag, isMobile, onEliminarCustodia }) {
+  const [abiertos, setAbiertos] = useState({});
+  const conMov = new Set();
+  [...(data.entregas || []), ...(data.entregasAnuladas || []), ...(data.prestamos || [])].forEach(x => conMov.add(x.custodiaId));
+  const puedeEliminar = c => !conMov.has(c.id) && Number(c.udsEntregadas) === 0;
+  const estaAbierta = cat => abiertos[cat.id] !== undefined ? abiertos[cat.id] : cat.nivel === "error";
+  const totalPor = nivel => diag.filter(c => c.nivel === nivel).reduce((s, c) => s + c.items.length, 0);
+
+  return (
+    <div>
+      <div className="section-header">
+        <div>
+          <div className="section-title">Diagnóstico de datos</div>
+          <div className="section-sub">Busca duplicados e incoherencias · se actualiza solo cada 10 s · {data.custodias.length} custodias, {(data.entregas || []).length} entregas, {(data.prestamos || []).length} préstamos revisados</div>
+        </div>
+      </div>
+
+      {diag.length === 0 ? (
+        <div className="empty">
+          <div className="empty-icon">✅</div>
+          <div className="empty-title">Todo en orden</div>
+          <div className="empty-sub">No se ha detectado ningún duplicado ni incoherencia</div>
+        </div>
+      ) : (
+        <>
+          <div style={{ display: "flex", gap: 8, flexWrap: "wrap", marginBottom: 16 }}>
+            {["error", "aviso", "info"].map(n => totalPor(n) > 0 && (
+              <span key={n} className={"tag " + NIVELES_DIAG[n].tag} style={{ fontSize: 11, padding: "4px 10px" }}>
+                {totalPor(n)} {NIVELES_DIAG[n].label}{totalPor(n) > 1 && n === "error" ? "ES" : ""}
+              </span>
+            ))}
+          </div>
+
+          {diag.map(cat => {
+            const nv = NIVELES_DIAG[cat.nivel];
+            const abierta = estaAbierta(cat);
+            return (
+              <div key={cat.id} style={{ background: "var(--surface)", border: "1px solid var(--border)", borderLeft: `4px solid ${nv.color}`, borderRadius: 8, marginBottom: 12 }}>
+                <button onClick={() => setAbiertos(a => ({ ...a, [cat.id]: !abierta }))}
+                  style={{ display: "flex", alignItems: "center", gap: 10, width: "100%", padding: "12px 16px", background: "none", border: "none", cursor: "pointer", textAlign: "left", color: "var(--text)", fontFamily: "inherit" }}>
+                  <span style={{ fontSize: 18 }}>{cat.icono}</span>
+                  <span style={{ flex: 1, fontWeight: 700, fontSize: 14 }}>{cat.titulo}</span>
+                  <span className={"tag " + nv.tag}>{nv.label}</span>
+                  <span className="badge" style={{ background: nv.color }}>{cat.items.length}</span>
+                  <span style={{ color: "var(--text-dim)", fontSize: 12 }}>{abierta ? "▲" : "▼"}</span>
+                </button>
+                {abierta && (
+                  <div style={{ padding: "0 16px 14px" }}>
+                    <div style={{ fontFamily: "var(--mono,monospace)", fontSize: 11, color: "var(--text-dim)", marginBottom: 12 }}>{cat.ayuda}</div>
+                    {cat.items.slice(0, MAX_ITEMS_DIAG).map(item => (
+                      <div key={item.key} style={{ borderTop: "1px dashed var(--border)", paddingTop: 10, marginTop: 10 }}>
+                        <div style={{ fontWeight: 700, fontSize: 13 }}>{item.titulo}</div>
+                        {(item.textos || []).map((t, i) => (
+                          <div key={i} style={{ fontFamily: "var(--mono,monospace)", fontSize: 11, color: "var(--text-dim)", marginTop: 4 }}>{t}</div>
+                        ))}
+                        {item.custodias && item.custodias.length > 0 && (
+                          <div className="table-wrap" style={{ marginTop: 8 }}>
+                            <table>
+                              <thead><tr>
+                                <th>Cliente</th><th>Albarán</th><th>Referencia</th>
+                                <th style={{ textAlign: "right" }}>Uds.</th><th>Almacén</th><th>Registrada</th>
+                                <th style={{ textAlign: "right" }}>Entregadas</th>
+                                {item.eliminable && !isMobile && <th></th>}
+                              </tr></thead>
+                              <tbody>
+                                {item.custodias.map((c, i) => (
+                                  <tr key={c.id}>
+                                    <td style={{ fontWeight: 700 }}>
+                                      {c.cliente}
+                                      {item.eliminable && <div style={{ marginTop: 3 }}><span className={"tag " + (i === 0 ? "tag-green" : "tag-red")}>{i === 0 ? "PRIMERA" : "POSIBLE DUPLICADA"}</span></div>}
+                                    </td>
+                                    <td>{c.albaran || "—"}</td>
+                                    <td style={{ fontWeight: 700 }}>{c.referencia}</td>
+                                    <td style={{ textAlign: "right" }}>{c.udsTotales}</td>
+                                    <td>{c.almacen}</td>
+                                    <td style={{ color: "var(--text-dim)" }}>
+                                      {fmtDateTime(c.createdAt)}
+                                      <div style={{ fontSize: 10 }}>por {c.operarioCustodia || "—"}</div>
+                                    </td>
+                                    <td style={{ textAlign: "right" }}>{c.udsEntregadas}</td>
+                                    {item.eliminable && !isMobile && (
+                                      <td style={{ textAlign: "right" }}>
+                                        <button className="btn btn-danger btn-sm" disabled={!puedeEliminar(c)}
+                                          title={puedeEliminar(c) ? "Eliminar esta custodia" : "Tiene entregas o préstamos: no se puede eliminar desde aquí"}
+                                          style={!puedeEliminar(c) ? { opacity: 0.4, cursor: "not-allowed" } : undefined}
+                                          onClick={() => onEliminarCustodia(c)}>🗑️ Eliminar</button>
+                                      </td>
+                                    )}
+                                  </tr>
+                                ))}
+                              </tbody>
+                            </table>
+                          </div>
+                        )}
+                        {item.eliminable && isMobile && (
+                          <div style={{ fontFamily: "var(--mono,monospace)", fontSize: 10, color: "var(--text-faint)", marginTop: 6 }}>Para eliminar una custodia duplicada, entra desde un ordenador.</div>
+                        )}
+                      </div>
+                    ))}
+                    {cat.items.length > MAX_ITEMS_DIAG && (
+                      <div style={{ fontFamily: "var(--mono,monospace)", fontSize: 11, color: "var(--text-dim)", marginTop: 12 }}>
+                        … y {cat.items.length - MAX_ITEMS_DIAG} más. Corrige los primeros y la lista se irá vaciando.
+                      </div>
+                    )}
+                  </div>
+                )}
+              </div>
+            );
+          })}
+        </>
+      )}
+    </div>
+  );
+}
+
 // ─── PANEL AYUDA ─────────────────────────────────────────────────────────────
 const CHANGELOG = [
+  { v:"v8.10.0", d:"Diciembre 2026", items:[
+    "Nueva Custodia: aviso de duplicados. Antes de guardar, la app consulta la base de datos y, si ya hay una custodia con el mismo albarán, referencia y unidades (o la línea está repetida en el propio formulario), muestra quién la registró y cuándo y pide confirmación. Se puede volver a revisar, guardar solo las líneas no repetidas o guardar igualmente",
+    "La comparación ignora mayúsculas, espacios, guiones y ceros a la izquierda en el albarán, y no tiene en cuenta la fecha",
+    "El botón Guardar se bloquea mientras guarda, para que un doble clic no cree la custodia dos veces",
+    "Nueva pestaña 🩺 Diagnóstico: revisa los datos ya introducidos y los agrupa en Errores (custodias duplicadas, datos imposibles, entregas sin custodia), Revisar (entregadas que no cuadran, posibles entregas repetidas, mismo albarán con otras unidades o con varios clientes, referencias con categorías distintas) e Info (custodias activas sin albarán, categoría o descripción)",
+    "En las custodias duplicadas hay un botón 🗑️ Eliminar para quitar la sobrante, con confirmación. Solo se permite si esa custodia no tiene entregas ni préstamos. Un número rojo en la pestaña avisa de cuántos errores hay",
+  ]},
   { v:"v8.9.1", d:"Noviembre 2026", items:[
     "Histórico: nuevo botón de filtro 'Anuladas', entre Entregas y Préstamos, que muestra los albaranes con alguna línea revertida (total o parcialmente). El botón 🖨️ Imprimir respeta este filtro",
   ]},
@@ -3308,6 +3670,7 @@ const MANUAL_SECTIONS = [
     "Quitar un producto: papelera 🗑️ de su línea. Las líneas totalmente vacías se ignoran al guardar.",
     "Al guardar se crea una custodia por cada producto (todas a la vez, o ninguna si hay un error), cada una con su propio saldo y sus entregas.",
     "Autocompletado: al escribir una referencia ya registrada, la descripción del producto se rellena sola.",
+    "Aviso de duplicados: al guardar, la app comprueba si ya existe una custodia con el mismo albarán, referencia y unidades (aunque la acabe de registrar otra persona desde otro ordenador). Si es así, muestra quién la registró y cuándo, y puedes volver a revisar, guardar solo las líneas no repetidas o guardar igualmente si de verdad es otra línea.",
     "Opcional: Nº Promoción Skrit.",
   ]},
   { t:"Nueva Entrega", b:[
@@ -3343,6 +3706,14 @@ const MANUAL_SECTIONS = [
     "Desplegar un movimiento: el botón de flecha a la derecha de las unidades (en cualquier movimiento) abre su detalle. Entrega: cada producto entregado con su nº de entrega y unidades. Custodia: una línea con albarán, referencia, producto, almacén y unidades. Préstamo: custodia de origen, destinatario, estado y motivo. Pulsa de nuevo para cerrarlo.",
     "Imprimir histórico: el botón 🖨️ Imprimir de arriba a la derecha imprime el listado completo, movimiento a movimiento, tal como lo ves (según el botón de tipo y el buscador). Las entregas salen desplegadas en árbol, con una rama por producto. Para el histórico de un cliente, escribe su nombre en el buscador y pulsa Imprimir.",
     "Hora de registro: el listado impreso incluye la hora, minuto y segundo en que se guardó cada movimiento. Los registros anteriores a la migración de datos no la conservan y salen con '—'.",
+  ]},
+  { t:"Diagnóstico", b:[
+    "Pestaña 🩺 Diagnóstico: revisa todas las custodias, entregas y préstamos y muestra lo que parece un error. Se actualiza sola cada 10 segundos. Un número rojo junto al nombre de la pestaña indica cuántos errores hay.",
+    "Errores (rojo, abiertos por defecto): custodias duplicadas (mismo albarán, referencia y unidades), datos imposibles (unidades a cero o negativas, entregadas que superan las compradas, fechas futuras) y entregas o préstamos cuya custodia ya no existe.",
+    "Revisar (naranja): entregadas que no cuadran con sus entregas y préstamos (los datos antiguos importados de Excel pueden salir aquí sin ser un fallo), posibles entregas repetidas, misma referencia en un albarán con otras unidades, un albarán con varios clientes y referencias con categorías distintas.",
+    "Info (azul): custodias activas sin albarán, sin categoría o sin descripción.",
+    "Eliminar un duplicado (solo en ordenador): en cada grupo de duplicadas, botón 🗑️ Eliminar en la línea sobrante, con confirmación. Si esa custodia ya tiene entregas o préstamos, el botón queda desactivado para no perder historial.",
+    "Cada categoría se despliega o se pliega pulsando su título; si hay más de 60 hallazgos se muestran los primeros.",
   ]},
   { t:"Préstamos temporales", b:[
     "Botón: ⚠️ naranja en cada fila de custodia activa.",
@@ -3416,7 +3787,7 @@ function PanelAyuda({ onClose }) {
                 <LogoAD size={60} color="var(--accent)" />
               </div>
               <div style={{textAlign:'center'}}>
-                <div className="about-version">v8.9.1</div>
+                <div className="about-version">v8.10.0</div>
                 <div className="about-line">Gestor de Stocks y Custodias</div>
                 <div className="about-line">Recambios Ibiza S.A. · AD Parts Distribución</div>
               </div>
@@ -3834,7 +4205,7 @@ function MainApp({ onLogout, userEmail }) {
   const clientes = data ? [...new Set(data.custodias.map(c => c.cliente))].sort() : [];
 
   // Recibe una lista de custodias (un albarán con varios productos): una sola inserción, todas o ninguna
-  const handleNuevaCustodia = (nuevas) => persistGuard(async () => {
+  const handleNuevaCustodia = (nuevas) => savingRef.current ? Promise.resolve() : persistGuard(async () => {
     const rows = await dbInsert('custodias', nuevas.map(c => toRow(c, CUSTODIA_FIELDS)));
     const guardadas = rows.map(r => fromRow(r, CUSTODIA_FIELDS));
     setData(d => ({ ...d, custodias: [...d.custodias, ...guardadas] }));
@@ -4023,6 +4394,8 @@ function MainApp({ onLogout, userEmail }) {
 
   const activasCnt = data ? data.custodias.filter(c => c.udsTotales - c.udsEntregadas > 0).length : 0;
   const deudasCnt = data ? (data.prestamos || []).filter(p => !p.saldado).length : 0;
+  const diag = diagnosticarDatos(data);
+  const diagErrores = diag.filter(c => c.nivel === "error").reduce((s, c) => s + c.items.length, 0);
 
   if (!data) return (
     <div className="app">
@@ -4036,6 +4409,7 @@ function MainApp({ onLogout, userEmail }) {
     { id: "entregas",   label: "Entregas", icon: "🚚" },
     { id: "productos",  label: "Productos", icon: "🧰" },
     { id: "historial",  label: "Histórico", icon: "🕐" },
+    { id: "diagnostico", label: "Diagnóstico", icon: "🩺", badge: diagErrores },
   ];
   const tituloActual = NAV_ITEMS.find(t => t.id === tab)?.label || "";
 
@@ -4053,13 +4427,14 @@ function MainApp({ onLogout, userEmail }) {
           {NAV_ITEMS.map(t => (
             <button key={t.id} className={`sidebar-nav-btn ${tab === t.id ? "active" : ""}`} onClick={() => setTab(t.id)}>
               <span className="sidebar-nav-icon">{t.icon}</span>{t.label}
+              {t.badge > 0 && <span className="badge badge-warn" style={{ marginLeft: "auto" }}>{t.badge}</span>}
             </button>
           ))}
         </nav>
         <div className="sidebar-footer">
           <div className="krafted">Diseñado por <span>Yakoba Moreno</span></div>
           <div className="krafted" style={{ marginTop: 6 }}>Desarrollado en <span>Claude Code</span></div>
-          <div style={{ marginTop: 10 }}><span className="version-badge">v.8.9.1</span></div>
+          <div style={{ marginTop: 10 }}><span className="version-badge">v.8.10.0</span></div>
         </div>
       </aside>
 
@@ -4089,6 +4464,7 @@ function MainApp({ onLogout, userEmail }) {
         {NAV_ITEMS.map(t => (
           <button key={t.id} className={`nav-btn ${tab === t.id ? "active" : ""}`} onClick={() => setTab(t.id)}>
             {t.label}
+            {t.badge > 0 && <span className="badge badge-warn">{t.badge}</span>}
           </button>
         ))}
       </nav>
@@ -4114,6 +4490,7 @@ function MainApp({ onLogout, userEmail }) {
         {tab === "entregas"  && <div className="tab-scroll"><TabEntregas data={data} /></div>}
         {tab === "productos" && <div style={{ flex:1, overflow:"hidden", display:"flex", flexDirection:"column" }}><TabProductos data={data} onBulkUpdateRef={handleBulkUpdateRef} /></div>}
         {tab === "historial" && <div style={{ flex:1, overflow:"hidden", display:"flex", flexDirection:"column" }}><Historial data={data} onRevertirEntrega={handleRevertirEntrega} /></div>}
+        {tab === "diagnostico" && <div className="tab-scroll"><TabDiagnostico data={data} diag={diag} isMobile={isMobile} onEliminarCustodia={c => !isMobile && setDeleteTarget(c)} /></div>}
         </div>{/* end main-inner */}
       </main>
       </div>{/* end app-main */}
