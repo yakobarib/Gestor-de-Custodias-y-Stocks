@@ -591,17 +591,17 @@ function diagnosticarDatos(data) {
   // 3. Entregas y préstamos sin custodia
   const huerfanas = [];
   entregas.forEach(e => { if (!cust[e.custodiaId]) huerfanas.push({
-    key: "he-" + e.id, ver: { entregaIds: [e.id] },
+    key: "he-" + e.id, ver: { entregaIds: [e.id] }, eliminarHuerfana: { tabla: "entregas", id: e.id },
     titulo: `Entrega #${e.numEntrega || "—"} · ${fmt(e.fecha)} · ${e.uds} uds. · ${e.operario || "—"}`,
     textos: ["Su custodia ya no existe (se eliminó después de entregar). Estas unidades no cuadran con ninguna custodia."],
   }); });
   prestamos.forEach(p => { if (!cust[p.custodiaId]) huerfanas.push({
-    key: "hp-" + p.id, ver: { prestamoIds: [p.id] },
+    key: "hp-" + p.id, ver: { prestamoIds: [p.id] }, eliminarHuerfana: { tabla: "prestamos", id: p.id },
     titulo: `Préstamo · ${fmt(p.fecha)} · ${p.uds} uds. · ${p.clienteDeutor || "—"}${p.saldado ? " · saldado" : ""}`,
     textos: ["Su custodia ya no existe."],
   }); });
   add("huerfanas", "error", "🔗", "Entregas o préstamos sin custodia",
-    "Movimientos cuya custodia de origen se eliminó. Conviene revisarlos con calma antes de tocar nada.", huerfanas);
+    "Movimientos cuya custodia de origen se eliminó, así que ya no se sabe de qué cliente ni producto eran. No afectan al stock actual. Puedes dejarlos como constancia o eliminarlos si estás seguro de que no hacen falta.", huerfanas);
 
   // 4. Unidades entregadas que no cuadran con las entregas y préstamos registrados
   const sumEnt = {}, sumPre = {};
@@ -665,6 +665,19 @@ function diagnosticarDatos(data) {
     "Custodias con pendientes a las que les falta el albarán, la categoría o la descripción. Sin categoría no suman en las tarjetas del Panel de Control.", incompletas);
 
   return cats;
+}
+
+// Motivos por los que una custodia no se puede eliminar: si se borrara, sus entregas y
+// préstamos quedarían huérfanos (sin cliente ni producto en el Histórico). Vacío = se puede.
+function motivosNoEliminar(data, c) {
+  const de = lista => (lista || []).filter(x => x.custodiaId === c.id).length;
+  const e = de(data.entregas), a = de(data.entregasAnuladas), p = de(data.prestamos);
+  const m = [];
+  if (e) m.push(`${e} ${e > 1 ? "entregas" : "entrega"}`);
+  if (a) m.push(`${a} ${a > 1 ? "líneas de entrega anuladas" : "línea de entrega anulada"}`);
+  if (p) m.push(`${p} ${p > 1 ? "préstamos" : "préstamo"}`);
+  if (!m.length && Number(c.udsEntregadas) > 0) m.push(`${c.udsEntregadas} uds. marcadas como entregadas`);
+  return m;
 }
 
 // Estima los litros por unidad a partir del texto libre de "Descripción del
@@ -1514,6 +1527,29 @@ function ModalConfirmar({ titulo, mensaje, detalles, tipo = "danger", labelConfi
         <div className="form-actions" style={{ justifyContent: "center", gap: 16 }}>
           <button className="btn btn-ghost" style={{ minWidth: 120 }} onClick={onClose}>Cancelar</button>
           <button className="btn" style={{ background: colors.btn, color: "#fff", minWidth: 140 }} onClick={onConfirm}>{labelConfirm}</button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+// Aviso de que una acción está bloqueada (solo un botón: Entendido)
+function ModalNoSePuede({ titulo, mensaje, detalles, onClose }) {
+  return (
+    <div className="modal-overlay" onClick={e => e.target === e.currentTarget && onClose()}>
+      <div className="modal" style={{ maxWidth: 480 }}>
+        <div style={{ textAlign: "center", marginBottom: 20 }}>
+          <div style={{ fontSize: 40, marginBottom: 10 }}>🛡️</div>
+          <div className="modal-title" style={{ fontSize: 16 }}>{titulo}</div>
+        </div>
+        <div style={{ background: "rgba(255,140,0,0.08)", border: "1px solid rgba(255,140,0,0.3)", borderRadius: 8, padding: "14px 16px", marginBottom: 20, fontFamily: "var(--mono,monospace)", fontSize: 12, color: "var(--text)" }}>
+          {mensaje}
+          {detalles && (
+            <div style={{ marginTop: 10, paddingTop: 10, borderTop: "1px solid rgba(255,140,0,0.3)", color: "var(--text-dim)" }}>{detalles}</div>
+          )}
+        </div>
+        <div className="form-actions" style={{ justifyContent: "center" }}>
+          <button className="btn btn-primary" style={{ minWidth: 140 }} onClick={onClose}>Entendido</button>
         </div>
       </div>
     </div>
@@ -3359,7 +3395,7 @@ const NIVELES_DIAG = {
 };
 const MAX_ITEMS_DIAG = 60;
 
-function TabDiagnostico({ data, diag, isMobile, onEliminarCustodia, abiertos, setAbiertos, onIrA, scrollInicial }) {
+function TabDiagnostico({ data, diag, isMobile, onEliminarCustodia, onEliminarHuerfana, abiertos, setAbiertos, onIrA, scrollInicial }) {
   const raiz = useRef(null);
   // Al volver desde otra pantalla se recupera la posición en la lista
   useEffect(() => {
@@ -3381,9 +3417,7 @@ function TabDiagnostico({ data, diag, isMobile, onEliminarCustodia, abiertos, se
       cliente: comun(cs, c => c.cliente),
     };
   };
-  const conMov = new Set();
-  [...(data.entregas || []), ...(data.entregasAnuladas || []), ...(data.prestamos || [])].forEach(x => conMov.add(x.custodiaId));
-  const puedeEliminar = c => !conMov.has(c.id) && Number(c.udsEntregadas) === 0;
+  const puedeEliminar = c => motivosNoEliminar(data, c).length === 0;
   const estaAbierta = cat => abiertos[cat.id] !== undefined ? abiertos[cat.id] : cat.nivel === "error";
   const totalPor = nivel => diag.filter(c => c.nivel === nivel).reduce((s, c) => s + c.items.length, 0);
 
@@ -3437,6 +3471,8 @@ function TabDiagnostico({ data, diag, isMobile, onEliminarCustodia, abiertos, se
                               onClick={() => ir("historial", item, { ver: item.ver })}>🕐 Ver en Histórico</button>}
                             {item.custodias && item.custodias.length > 0 && <button className="btn btn-ghost btn-sm" title="Abre el Panel de Control con esa custodia filtrada, para editarla o eliminarla"
                               onClick={() => ir("dashboard", item, focoPanel(item.custodias))}>📊 Ver en Panel</button>}
+                            {item.eliminarHuerfana && !isMobile && <button className="btn btn-danger btn-sm" title="Elimina este movimiento sin custodia (pide confirmación)"
+                              onClick={() => onEliminarHuerfana(item)}>🗑️ Eliminar</button>}
                             {item.irProductos && <button className="btn btn-ghost btn-sm" title="Abre Productos buscando esta referencia, para corregir su categoría"
                               onClick={() => ir("productos", item, { referencia: item.irProductos })}>🧰 Ver en Productos</button>}
                           </div>
@@ -3506,6 +3542,11 @@ function TabDiagnostico({ data, diag, isMobile, onEliminarCustodia, abiertos, se
 
 // ─── PANEL AYUDA ─────────────────────────────────────────────────────────────
 const CHANGELOG = [
+  { v:"v8.12.0", d:"Diciembre 2026", items:[
+    "Panel de Control: ya no se puede eliminar una custodia que tenga entregas, entregas anuladas, préstamos o unidades marcadas como entregadas. Al pulsar 🗑️ aparece un aviso que explica el motivo, en lugar de dejar entregas huérfanas (sin cliente ni producto) en el Histórico. La comprobación se repite contra la base de datos justo antes de borrar, por si otro ordenador registró una entrega mientras tanto",
+    "Diagnóstico: las entregas y préstamos sin custodia tienen ahora un botón 🗑️ Eliminar (solo en ordenador, con confirmación). No cambia ningún stock; antes de borrar se vuelve a comprobar que siguen sin custodia",
+    "El botón 🗑️ del Diagnóstico para las custodias duplicadas usa la misma regla que el Panel",
+  ]},
   { v:"v8.11.0", d:"Diciembre 2026", items:[
     "Diagnóstico: cada hallazgo tiene ahora enlaces para ir al punto donde se originó. '🕐 Ver en Histórico' abre el Histórico solo con los movimientos de ese hallazgo (la custodia, y sus entregas y préstamos como contexto); lo que señala el Diagnóstico sale marcado en rojo y ya desplegado",
     "'📊 Ver en Panel' abre el Panel de Control con la custodia ya filtrada (albarán, referencia y cliente), para editarla o eliminarla. En las referencias con categorías distintas, '🧰 Ver en Productos' abre Productos buscando esa referencia, para corregir la categoría",
@@ -3734,7 +3775,7 @@ const MANUAL_SECTIONS = [
     "Filtro principal: selecciona primero un Cliente para ver su stock. El estado por defecto es 'Activas'.",
     "Completadas: cambia el filtro de estado para ver las entregas ya realizadas de ese cliente.",
     "✏️ Editar / 🗑️ Eliminar entrega: en la vista Completadas. Editar cambia fecha, unidades, operario o notas. Eliminar borra la entrega por completo y devuelve automáticamente sus unidades al stock — útil si se registró una entrega equivocada.",
-    "✏️ Editar / 🗑️ Eliminar custodia: en la vista de custodias activas, con confirmación antes de borrar.",
+    "✏️ Editar / 🗑️ Eliminar custodia: en la vista de custodias activas, con confirmación antes de borrar. Si la custodia tiene entregas, entregas anuladas o préstamos, no se deja eliminar y se explica por qué (primero habría que eliminar sus entregas y préstamos).",
     "Tarjetas Lubricantes y Químicos: litros pendientes en custodia de cada categoría, estimados según la descripción del producto (ej. '5L', '500ML'); si no reconoce ningún patrón, esa custodia cuenta como 0 litros.",
     "Tarjeta Baterías: unidades pendientes en custodia de la categoría Batería.",
     "Los productos de categoría 'Otros' o sin categoría asignada no suman en ninguna de las tres tarjetas.",
@@ -3791,6 +3832,7 @@ const MANUAL_SECTIONS = [
     "Info (azul): custodias activas sin albarán, sin categoría o sin descripción.",
     "Eliminar un duplicado (solo en ordenador): en cada grupo de duplicadas, botón 🗑️ Eliminar en la línea sobrante, con confirmación. Si esa custodia ya tiene entregas o préstamos, el botón queda desactivado para no perder historial.",
     "Cada categoría se despliega o se pliega pulsando su título; si hay más de 60 hallazgos se muestran los primeros.",
+    "Entregas o préstamos sin custodia: botón 🗑️ Eliminar (solo en ordenador, con confirmación). No afecta al stock, porque esa custodia ya no existe; se puede dejar como constancia o eliminar si no hace falta.",
     "Para evaluar un hallazgo, cada uno tiene enlaces: 🕐 Ver en Histórico (muestra solo los movimientos de ese caso; en rojo lo que señala el Diagnóstico y, sin color, su contexto), 📊 Ver en Panel (la custodia ya filtrada, para editarla o eliminarla) y 🧰 Ver en Productos (en categorías distintas). Arriba aparece '← Volver al Diagnóstico', que deja la lista como estaba.",
   ]},
   { t:"Préstamos temporales", b:[
@@ -3865,7 +3907,7 @@ function PanelAyuda({ onClose }) {
                 <LogoAD size={60} color="var(--accent)" />
               </div>
               <div style={{textAlign:'center'}}>
-                <div className="about-version">v8.11.0</div>
+                <div className="about-version">v8.12.0</div>
                 <div className="about-line">Gestor de Stocks y Custodias</div>
                 <div className="about-line">Recambios Ibiza S.A. · AD Parts Distribución</div>
               </div>
@@ -4244,6 +4286,8 @@ function MainApp({ onLogout, userEmail }) {
   const [editTarget, setEditTarget] = useState(null);
   const [editEntregaTarget, setEditEntregaTarget] = useState(null);
   const [deleteTarget, setDeleteTarget] = useState(null);
+  const [bloqueoTarget, setBloqueoTarget] = useState(null);     // custodia que no se puede eliminar (y por qué)
+  const [huerfanaTarget, setHuerfanaTarget] = useState(null);   // entrega/préstamo sin custodia a eliminar
   const [deleteEntregaTarget, setDeleteEntregaTarget] = useState(null);
   const [saveStatus, setSaveStatus] = useState("saved");
   const [showAyuda, setShowAyuda] = useState(false);
@@ -4410,11 +4454,48 @@ function MainApp({ onLogout, userEmail }) {
     setEditEntregaTarget(null);
   }, "No se pudieron guardar los cambios de la entrega. Inténtalo de nuevo.");
 
+  // Antes de pedir confirmación: si la custodia tiene entregas o préstamos, no se puede eliminar
+  const pedirEliminar = c => {
+    if (isMobile) return;
+    const motivos = motivosNoEliminar(data, c);
+    if (motivos.length) setBloqueoTarget({ c, motivos });
+    else setDeleteTarget(c);
+  };
+
   const handleDelete = (id) => persistGuard(async () => {
+    // Se vuelve a comprobar con la base de datos: otro ordenador pudo registrar una entrega mientras tanto
+    const fresh = await loadData();
+    const c = fresh.custodias.find(x => x.id === id);
+    const motivos = c ? motivosNoEliminar(fresh, c) : [];
+    if (motivos.length) {
+      setDeleteTarget(null);
+      setData(fresh);
+      setBloqueoTarget({ c, motivos });
+      return;
+    }
     await dbDelete('custodias', id);
     setData(d => ({ ...d, custodias: d.custodias.filter(c => c.id !== id) }));
     setDeleteTarget(null);
   }, "No se pudo eliminar la custodia. Inténtalo de nuevo.");
+
+  // Elimina una entrega o préstamo cuya custodia ya no existe (no toca ningún stock)
+  const handleDeleteHuerfana = ({ tabla, id }) => persistGuard(async () => {
+    const fresh = await loadData();
+    const reg = (tabla === "entregas" ? [...fresh.entregas, ...fresh.entregasAnuladas] : fresh.prestamos).find(x => x.id === id);
+    if (reg && fresh.custodias.some(c => c.id === reg.custodiaId)) {
+      setData(fresh);
+      setHuerfanaTarget(null);
+      alert("Ese movimiento ya tiene custodia, así que no se ha eliminado nada.");
+      return;
+    }
+    await dbDelete(tabla, id);
+    setData(d => ({
+      ...d,
+      entregas: tabla === "entregas" ? d.entregas.filter(e => e.id !== id) : d.entregas,
+      prestamos: tabla === "prestamos" ? d.prestamos.filter(p => p.id !== id) : d.prestamos,
+    }));
+    setHuerfanaTarget(null);
+  }, "No se pudo eliminar el movimiento. Inténtalo de nuevo.");
 
   const handleDeleteEntrega = (entrega) => persistGuard(async () => {
     await dbDelete('entregas', entrega.id);
@@ -4520,7 +4601,7 @@ function MainApp({ onLogout, userEmail }) {
         <div className="sidebar-footer">
           <div className="krafted">Diseñado por <span>Yakoba Moreno</span></div>
           <div className="krafted" style={{ marginTop: 6 }}>Desarrollado en <span>Claude Code</span></div>
-          <div style={{ marginTop: 10 }}><span className="version-badge">v.8.11.0</span></div>
+          <div style={{ marginTop: 10 }}><span className="version-badge">v.8.12.0</span></div>
         </div>
       </aside>
 
@@ -4564,7 +4645,7 @@ function MainApp({ onLogout, userEmail }) {
             onNuevaCustodia={() => !isMobile && setModal("nueva")}
             onNuevaEntrega={() => !isMobile && setShowNuevaEntrega(true)}
             onEntrega={c => setSelectedCustodia(c)}
-            onDelete={c => !isMobile && setDeleteTarget(c)}
+            onDelete={pedirEliminar}
             onEditar={c => !isMobile && setEditTarget(c)}
             onEditarEntrega={e => !isMobile && setEditEntregaTarget(e)}
             onDeleteEntrega={e => !isMobile && setDeleteEntregaTarget(e)}
@@ -4578,7 +4659,7 @@ function MainApp({ onLogout, userEmail }) {
         {tab === "entregas"  && <div className="tab-scroll"><TabEntregas data={data} /></div>}
         {tab === "productos" && <div style={{ flex:1, overflow:"hidden", display:"flex", flexDirection:"column" }}><TabProductos data={data} onBulkUpdateRef={handleBulkUpdateRef} foco={foco && foco.destino === "productos" ? foco : null} onVolverDiag={volverADiag} /></div>}
         {tab === "historial" && <div style={{ flex:1, overflow:"hidden", display:"flex", flexDirection:"column" }}><Historial data={data} onRevertirEntrega={handleRevertirEntrega} foco={foco && foco.destino === "historial" ? foco : null} onQuitarFoco={() => setFoco(null)} onVolverDiag={volverADiag} /></div>}
-        {tab === "diagnostico" && <div className="tab-scroll"><TabDiagnostico data={data} diag={diag} isMobile={isMobile} onEliminarCustodia={c => !isMobile && setDeleteTarget(c)}
+        {tab === "diagnostico" && <div className="tab-scroll"><TabDiagnostico data={data} diag={diag} isMobile={isMobile} onEliminarCustodia={pedirEliminar} onEliminarHuerfana={item => !isMobile && setHuerfanaTarget(item)}
           abiertos={diagAbiertos} setAbiertos={setDiagAbiertos} onIrA={irADesdeDiag} scrollInicial={diagScroll.current} /></div>}
         </div>{/* end main-inner */}
       </main>
@@ -4612,6 +4693,28 @@ function MainApp({ onLogout, userEmail }) {
           detalles={`Albarán: ${deleteTarget.albaran || "—"} · Almacén: ${deleteTarget.almacen} · ${deleteTarget.udsTotales - deleteTarget.udsEntregadas} ud. pendientes`}
           onConfirm={() => handleDelete(deleteTarget.id)}
           onClose={() => setDeleteTarget(null)}
+        />
+      )}
+      {bloqueoTarget && (
+        <ModalNoSePuede
+          titulo="No se puede eliminar esta custodia"
+          mensaje={`${bloqueoTarget.c.cliente} · ${bloqueoTarget.c.referencia} · ${bloqueoTarget.c.producto}`}
+          detalles={<>
+            Tiene {bloqueoTarget.motivos.join(", ")}. Si se eliminara, ese historial se perdería o quedaría en el Histórico sin cliente ni producto.
+            <div style={{ marginTop: 8 }}>Si la custodia se registró por error, elimina primero sus entregas (Panel de Control → Completadas → 🗑️) y sus préstamos, y después podrás eliminarla.</div>
+          </>}
+          onClose={() => setBloqueoTarget(null)}
+        />
+      )}
+      {huerfanaTarget && (
+        <ModalConfirmar
+          titulo="¿Eliminar este movimiento sin custodia?"
+          tipo="danger"
+          labelConfirm="🗑️ Sí, eliminar"
+          mensaje={huerfanaTarget.titulo}
+          detalles="Su custodia ya no existe, así que no cambia ningún stock. Solo desaparece del Histórico y de los datos."
+          onConfirm={() => handleDeleteHuerfana(huerfanaTarget.eliminarHuerfana)}
+          onClose={() => setHuerfanaTarget(null)}
         />
       )}
       {deleteEntregaTarget && (() => {
