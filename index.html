@@ -569,7 +569,7 @@ function diagnosticarDatos(data) {
     agrupar(custodias, claveCustodiaDup).filter(g => g.length > 1).map(g => {
       const ord = g.slice().sort(porCreacion);
       return {
-        key: "dup-" + ord[0].id, eliminable: true, custodias: ord,
+        key: "dup-" + ord[0].id, eliminable: true, custodias: ord, ver: { custodiaIds: ord.map(c => c.id) },
         titulo: `Albarán ${ord[0].albaran || "—"} · ${ord[0].referencia} · ${ord[0].udsTotales} uds. — registrada ${ord.length} veces`,
       };
     }));
@@ -583,7 +583,7 @@ function diagnosticarDatos(data) {
     if (Number(c.udsEntregadas) < 0) pr.push(`Unidades entregadas negativas (${c.udsEntregadas})`);
     if (Number(c.udsEntregadas) > Number(c.udsTotales)) pr.push(`Entregadas (${c.udsEntregadas}) superan las totales (${c.udsTotales})`);
     if (/^\d{4}-\d{2}-\d{2}/.test(c.fecha || "") && String(c.fecha).slice(0, 10) > limiteFecha) pr.push(`Fecha futura (${fmt(c.fecha)})`);
-    if (pr.length) imposibles.push({ key: "imp-" + c.id, titulo: pr.join(" · "), custodias: [c] });
+    if (pr.length) imposibles.push({ key: "imp-" + c.id, titulo: pr.join(" · "), custodias: [c], ver: { custodiaIds: [c.id] } });
   });
   add("imposibles", "error", "⛔", "Datos imposibles",
     "Unidades que no pueden ser (cero, negativas, más entregadas que compradas) o fechas en el futuro.", imposibles);
@@ -591,12 +591,12 @@ function diagnosticarDatos(data) {
   // 3. Entregas y préstamos sin custodia
   const huerfanas = [];
   entregas.forEach(e => { if (!cust[e.custodiaId]) huerfanas.push({
-    key: "he-" + e.id,
+    key: "he-" + e.id, ver: { entregaIds: [e.id] },
     titulo: `Entrega #${e.numEntrega || "—"} · ${fmt(e.fecha)} · ${e.uds} uds. · ${e.operario || "—"}`,
     textos: ["Su custodia ya no existe (se eliminó después de entregar). Estas unidades no cuadran con ninguna custodia."],
   }); });
   prestamos.forEach(p => { if (!cust[p.custodiaId]) huerfanas.push({
-    key: "hp-" + p.id,
+    key: "hp-" + p.id, ver: { prestamoIds: [p.id] },
     titulo: `Préstamo · ${fmt(p.fecha)} · ${p.uds} uds. · ${p.clienteDeutor || "—"}${p.saldado ? " · saldado" : ""}`,
     textos: ["Su custodia ya no existe."],
   }); });
@@ -610,7 +610,7 @@ function diagnosticarDatos(data) {
   add("descuadre", "aviso", "⚖️", "Entregadas que no cuadran",
     "Las unidades entregadas de la custodia no coinciden con la suma de sus entregas y préstamos sin saldar. Los datos antiguos importados desde Excel pueden salir aquí sin que sea un fallo.",
     custodias.filter(c => Number(c.udsEntregadas) !== (sumEnt[c.id] || 0) + (sumPre[c.id] || 0)).map(c => ({
-      key: "des-" + c.id, custodias: [c],
+      key: "des-" + c.id, custodias: [c], ver: { custodiaIds: [c.id] },
       titulo: `Marca ${c.udsEntregadas} uds. entregadas, pero entregas (${sumEnt[c.id] || 0}) + préstamos sin saldar (${sumPre[c.id] || 0}) suman ${(sumEnt[c.id] || 0) + (sumPre[c.id] || 0)}`,
     })));
 
@@ -620,7 +620,7 @@ function diagnosticarDatos(data) {
     agrupar(entregas, e => e.custodiaId + "|" + String(e.fecha).slice(0, 10) + "|" + Number(e.uds) + "|" + claveAlbaran(e.albaran)).filter(g => g.length > 1).map(g => {
       const c = cust[g[0].custodiaId];
       return {
-        key: "er-" + g[0].id, custodias: c ? [c] : [],
+        key: "er-" + g[0].id, custodias: c ? [c] : [], ver: { entregaIds: g.map(e => e.id), contextoCustodiaIds: [g[0].custodiaId] },
         titulo: `${c ? c.referencia + " · " : ""}${g[0].uds} uds. el ${fmt(g[0].fecha)} — ${g.length} entregas iguales`,
         textos: g.slice().sort(porCreacion).map(e => `Entrega #${e.numEntrega || "—"} · ${e.operario || "—"} · registrada ${fmtDateTime(e.createdAt)}`),
       };
@@ -632,7 +632,7 @@ function diagnosticarDatos(data) {
     agrupar(custodias, c => { const a = claveAlbaran(c.albaran), r = claveRef(c.referencia); return a && r ? a + "|" + r : ""; })
       .filter(g => g.length > 1 && distintos(g, c => Number(c.udsTotales)).length > 1).map(g => {
         const ord = g.slice().sort(porCreacion);
-        return { key: "au-" + ord[0].id, custodias: ord, titulo: `Albarán ${ord[0].albaran} · ${ord[0].referencia} — unidades: ${ord.map(c => c.udsTotales).join(" / ")}` };
+        return { key: "au-" + ord[0].id, custodias: ord, ver: { custodiaIds: ord.map(c => c.id) }, titulo: `Albarán ${ord[0].albaran} · ${ord[0].referencia} — unidades: ${ord.map(c => c.udsTotales).join(" / ")}` };
       }));
 
   // 7. Un albarán con varios clientes
@@ -640,7 +640,7 @@ function diagnosticarDatos(data) {
     "Un nº de albarán es único: si aparece con clientes distintos, uno de los dos está mal tecleado (el albarán o el cliente).",
     agrupar(custodias, c => claveAlbaran(c.albaran)).filter(g => distintos(g, c => String(c.cliente || "").trim().toUpperCase()).length > 1).map(g => {
       const ord = g.slice().sort((a, b) => String(a.cliente).localeCompare(String(b.cliente)));
-      return { key: "ac-" + ord[0].id, custodias: ord, titulo: `Albarán ${ord[0].albaran} — ${distintos(ord, c => c.cliente).join(" / ")}` };
+      return { key: "ac-" + ord[0].id, custodias: ord, ver: { custodiaIds: ord.map(c => c.id) }, titulo: `Albarán ${ord[0].albaran} — ${distintos(ord, c => c.cliente).join(" / ")}` };
     }));
 
   // 8. Una referencia con categorías distintas
@@ -649,7 +649,7 @@ function diagnosticarDatos(data) {
     agrupar(custodias.filter(c => c.categoria), c => claveRef(c.referencia)).filter(g => distintos(g, c => c.categoria).length > 1).map(g => {
       const cuenta = {};
       g.forEach(c => { cuenta[c.categoria] = (cuenta[c.categoria] || 0) + 1; });
-      return { key: "cc-" + g[0].id, titulo: g[0].referencia, textos: [Object.entries(cuenta).map(([k, n]) => `${k} ×${n}`).join(" · ")] };
+      return { key: "cc-" + g[0].id, irProductos: g[0].referencia, ver: { custodiaIds: g.map(c => c.id), sinContexto: true }, titulo: g[0].referencia, textos: [Object.entries(cuenta).map(([k, n]) => `${k} ×${n}`).join(" · ")] };
     }));
 
   // 9. Datos incompletos en custodias activas
@@ -659,7 +659,7 @@ function diagnosticarDatos(data) {
     if (!claveAlbaran(c.albaran)) f.push("sin albarán");
     if (!c.categoria) f.push("sin categoría");
     if (!String(c.producto || "").trim()) f.push("sin descripción");
-    if (f.length) incompletas.push({ key: "inc-" + c.id, custodias: [c], titulo: f.join(" · ") });
+    if (f.length) incompletas.push({ key: "inc-" + c.id, custodias: [c], ver: { custodiaIds: [c.id] }, titulo: f.join(" · ") });
   });
   add("incompletas", "info", "📝", "Datos incompletos (custodias activas)",
     "Custodias con pendientes a las que les falta el albarán, la categoría o la descripción. Sin categoría no suman en las tarjetas del Panel de Control.", incompletas);
@@ -1710,13 +1710,29 @@ function AnimatedNumber({ value, duration = 700 }) {
   return display.toLocaleString("es-ES");
 }
 
+// Aviso que se muestra arriba cuando se llega a una pantalla desde el Diagnóstico
+function BannerDiagnostico({ titulo, detalle, onVolver, onQuitar, labelQuitar }) {
+  return (
+    <div style={{ display: "flex", alignItems: "center", gap: 12, flexWrap: "wrap", background: "var(--surface2)", border: "1px solid var(--border)", borderLeft: "4px solid #ff8c00", borderRadius: 8, padding: "10px 14px", marginBottom: 12 }}>
+      <span style={{ fontSize: 18 }}>🩺</span>
+      <div style={{ flex: 1, minWidth: 200 }}>
+        <div style={{ fontWeight: 700, fontSize: 13 }}>{titulo}</div>
+        {detalle && <div style={{ fontFamily: "var(--mono,monospace)", fontSize: 11, color: "var(--text-dim)", marginTop: 3 }}>{detalle}</div>}
+      </div>
+      <button className="btn btn-ghost btn-sm" onClick={onVolver}>← Volver al Diagnóstico</button>
+      {onQuitar && <button className="btn btn-ghost btn-sm" onClick={onQuitar}>{labelQuitar}</button>}
+    </div>
+  );
+}
+
 // ─── DASHBOARD ────────────────────────────────────────────────────────────────
-function Dashboard({ data, isMobile, onNuevaCustodia, onNuevaEntrega, onEntrega, onDelete, onEditar, onEditarEntrega, onDeleteEntrega, onPrestamo, onSaldarDeuda }) {
-  const [search, setSearch] = useState("");
-  const [filterCliente, setFilterCliente] = useState("");
+function Dashboard({ data, isMobile, onNuevaCustodia, onNuevaEntrega, onEntrega, onDelete, onEditar, onEditarEntrega, onDeleteEntrega, onPrestamo, onSaldarDeuda, foco, onVolverDiag }) {
+  // Si se llega desde el Diagnóstico, los filtros arrancan ya puestos
+  const [search, setSearch] = useState(foco?.referencia || "");
+  const [filterCliente, setFilterCliente] = useState(foco?.cliente || "");
   const [filterAlmacen, setFilterAlmacen] = useState("");
-  const [filterEstado, setFilterEstado] = useState("");
-  const [filterAlbaran, setFilterAlbaran] = useState("");
+  const [filterEstado, setFilterEstado] = useState(foco ? "TODAS" : "");
+  const [filterAlbaran, setFilterAlbaran] = useState(foco?.albaran || "");
   const [filterYear, setFilterYear] = useState("");
 
   const clientes = [...new Set(data.custodias.map(c => c.cliente))].sort();
@@ -1771,6 +1787,7 @@ function Dashboard({ data, isMobile, onNuevaCustodia, onNuevaEntrega, onEntrega,
   return (
     <div style={{ display: "flex", flexDirection: "column", flex: 1, overflow: "hidden" }}>
       <div className="dash-top">
+      {foco && <BannerDiagnostico titulo={foco.titulo} detalle="Filtros puestos a partir del hallazgo. Desde aquí puedes editar (✏️) o eliminar (🗑️) la custodia." onVolver={onVolverDiag} />}
       {deudasActivas.length > 0 && (
         <div style={{ marginBottom: 16 }}>
           {isMobile ? (
@@ -2391,14 +2408,34 @@ function ModalRevertirEntrega({ movimiento, onClose, onConfirm }) {
 }
 
 // ─── HISTORIAL DE MOVIMIENTOS ────────────────────────────────────────────────
-function Historial({ data, onRevertirEntrega }) {
+function Historial({ data, onRevertirEntrega, foco, onQuitarFoco, onVolverDiag }) {
   const [search, setSearch] = useState("");
   const [filterTipo, setFilterTipo] = useState("TODOS");
   const [abiertos, setAbiertos] = useState({});
   const [revertirId, setRevertirId] = useState(null);     // albarán que se está editando/revertiendo
   const [reimprimirId, setReimprimirId] = useState(null); // albarán recién revertido (ofrecer reimpresión)
   const esMovil = typeof window !== "undefined" && window.innerWidth < 768;
-  const toggleAbierto = id => setAbiertos(a => ({ ...a, [id]: !a[id] }));
+  // Si se llega desde el Diagnóstico, los movimientos señalados salen ya desplegados
+  const estaAbierto = m => abiertos[m.id] !== undefined ? abiertos[m.id] : (!!foco && esSujetoFoco(m));
+  const toggleAbierto = m => setAbiertos(a => ({ ...a, [m.id]: !estaAbierto(m) }));
+  const ver = foco?.ver || null;
+  const setDe = arr => new Set(arr || []);
+  const sujC = setDe(ver?.custodiaIds), sujE = setDe(ver?.entregaIds), sujP = setDe(ver?.prestamoIds);
+  const ctxC = ver && !ver.sinContexto ? new Set([...sujC, ...(ver.contextoCustodiaIds || [])]) : new Set();
+  const lineasDe = m => [...(m.lineas || []), ...(m.anuladas || [])];
+  // Lo que señala el Diagnóstico (se marca en rojo) y lo que solo sirve de contexto
+  function esSujetoFoco(m) {
+    if (!ver) return false;
+    if (m.tipo === "CUSTODIA") return sujC.has(m.custodia.id);
+    if (m.tipo === "PRESTAMO") return sujP.has(m.prestamo.id);
+    return lineasDe(m).some(l => sujE.has(l.id));
+  }
+  function esContextoFoco(m) {
+    if (!ver) return false;
+    if (m.tipo === "CUSTODIA") return ctxC.has(m.custodia.id);
+    if (m.tipo === "PRESTAMO") return ctxC.has(m.prestamo.custodiaId);
+    return lineasDe(m).some(l => ctxC.has(l.custodiaId));
+  }
 
   // Combinar custodias (ENTRADA), entregas agrupadas (SALIDA) y préstamos
   // temporales en un solo timeline
@@ -2497,6 +2534,7 @@ function Historial({ data, onRevertirEntrega }) {
   const lotesMigrados = new Set(Object.keys(conteoCreatedAt).filter(k => conteoCreatedAt[k] >= 3));
 
   const movimientos = todos
+  .filter(m => !foco || esSujetoFoco(m) || esContextoFoco(m))
   .filter(m => filterTipo === "TODOS" || (filterTipo === "ANULADA" ? m.anuladasUds > 0 : m.tipo === filterTipo))
   .filter(m => {
     if (!search) return true;
@@ -2533,6 +2571,9 @@ function Historial({ data, onRevertirEntrega }) {
     <div style={{ display:"flex", flexDirection:"column", height:"100%" }}>
       {/* Cabecera fija */}
       <div style={{ padding:"20px 28px 0", flexShrink:0, background:"var(--bg)" }}>
+        {foco && <BannerDiagnostico titulo={foco.titulo}
+          detalle={"Se muestran solo los movimientos relacionados con este hallazgo" + (ctxC.size > 0 ? ". En rojo, lo que señala el Diagnóstico; el resto es su contexto (otras entregas y préstamos de esa custodia)." : ". En rojo, lo que señala el Diagnóstico.")}
+          onVolver={onVolverDiag} onQuitar={onQuitarFoco} labelQuitar="Ver todo el histórico" />}
         <div className="section-header">
           <div>
             <div className="section-title">Histórico de movimientos</div>
@@ -2565,7 +2606,7 @@ function Historial({ data, onRevertirEntrega }) {
           <div className="empty-sub">Los movimientos aparecerán aquí</div>
         </div>
       ) : movimientos.map(m => (
-        <div key={m.id} className="history-item" style={m.soloAnulada ? { opacity: 0.6 } : undefined}>
+        <div key={m.id} className="history-item" style={{ ...(m.soloAnulada ? { opacity: 0.6 } : {}), ...(foco && esSujetoFoco(m) ? { boxShadow: "inset 4px 0 0 #E20613" } : {}) }}>
           {/* Col 1: tipo + fecha */}
           <div>
             <div style={{
@@ -2607,12 +2648,12 @@ function Historial({ data, onRevertirEntrega }) {
           </div>
           {/* Col 6: desplegar detalle (todos los movimientos) */}
           <div>
-            <button className={"history-toggle" + (abiertos[m.id] ? " open" : "")}
-              title={abiertos[m.id] ? "Ocultar detalle" : "Ver detalle"}
-              onClick={e => { e.stopPropagation(); toggleAbierto(m.id); }}>
+            <button className={"history-toggle" + (estaAbierto(m) ? " open" : "")}
+              title={estaAbierto(m) ? "Ocultar detalle" : "Ver detalle"}
+              onClick={e => { e.stopPropagation(); toggleAbierto(m); }}>
               <svg width="12" height="12" viewBox="0 0 12 12" fill="none" stroke="currentColor" strokeWidth="1.8"
                 strokeLinecap="round" strokeLinejoin="round"
-                style={{ transform: abiertos[m.id] ? "rotate(180deg)" : "none", transition: "transform 0.15s" }}>
+                style={{ transform: estaAbierto(m) ? "rotate(180deg)" : "none", transition: "transform 0.15s" }}>
                 <polyline points="2.5,4.5 6,8 9.5,4.5" />
               </svg>
             </button>
@@ -2636,7 +2677,7 @@ function Historial({ data, onRevertirEntrega }) {
             )}
           </div>
           {/* Detalle desplegado */}
-          {abiertos[m.id] && (
+          {estaAbierto(m) && (
             <div className="history-lineas">
               <DetalleMovimiento m={m} data={data} />
             </div>
@@ -3318,8 +3359,28 @@ const NIVELES_DIAG = {
 };
 const MAX_ITEMS_DIAG = 60;
 
-function TabDiagnostico({ data, diag, isMobile, onEliminarCustodia }) {
-  const [abiertos, setAbiertos] = useState({});
+function TabDiagnostico({ data, diag, isMobile, onEliminarCustodia, abiertos, setAbiertos, onIrA, scrollInicial }) {
+  const raiz = useRef(null);
+  // Al volver desde otra pantalla se recupera la posición en la lista
+  useEffect(() => {
+    const sc = raiz.current && raiz.current.closest(".tab-scroll");
+    if (sc && scrollInicial) sc.scrollTop = scrollInicial;
+  }, []);
+  const ir = (destino, item, foco) => {
+    const sc = raiz.current && raiz.current.closest(".tab-scroll");
+    onIrA(destino, { titulo: item.titulo, ...foco }, sc ? sc.scrollTop : 0);
+  };
+  // Filtros del Panel de Control: solo se ponen si todas las custodias del hallazgo coinciden en ese dato
+  const comun = (cs, fn) => cs.every(c => fn(c) === fn(cs[0])) ? fn(cs[0]) : "";
+  const focoPanel = cs => {
+    const claveAlb = comun(cs, c => claveAlbaran(c.albaran));
+    return {
+      // con ceros a la izquierda distintos ("0177931" / "177931") sirve la forma sin ceros, que está contenida en ambos
+      albaran: /^\d+$/.test(claveAlb) ? claveAlb : comun(cs, c => String(c.albaran || "").trim()),
+      referencia: comun(cs, c => String(c.referencia || "").trim()),
+      cliente: comun(cs, c => c.cliente),
+    };
+  };
   const conMov = new Set();
   [...(data.entregas || []), ...(data.entregasAnuladas || []), ...(data.prestamos || [])].forEach(x => conMov.add(x.custodiaId));
   const puedeEliminar = c => !conMov.has(c.id) && Number(c.udsEntregadas) === 0;
@@ -3327,7 +3388,7 @@ function TabDiagnostico({ data, diag, isMobile, onEliminarCustodia }) {
   const totalPor = nivel => diag.filter(c => c.nivel === nivel).reduce((s, c) => s + c.items.length, 0);
 
   return (
-    <div>
+    <div ref={raiz}>
       <div className="section-header">
         <div>
           <div className="section-title">Diagnóstico de datos</div>
@@ -3369,7 +3430,17 @@ function TabDiagnostico({ data, diag, isMobile, onEliminarCustodia }) {
                     <div style={{ fontFamily: "var(--mono,monospace)", fontSize: 11, color: "var(--text-dim)", marginBottom: 12 }}>{cat.ayuda}</div>
                     {cat.items.slice(0, MAX_ITEMS_DIAG).map(item => (
                       <div key={item.key} style={{ borderTop: "1px dashed var(--border)", paddingTop: 10, marginTop: 10 }}>
-                        <div style={{ fontWeight: 700, fontSize: 13 }}>{item.titulo}</div>
+                        <div style={{ display: "flex", alignItems: "flex-start", gap: 10, flexWrap: "wrap" }}>
+                          <div style={{ flex: 1, minWidth: 220, fontWeight: 700, fontSize: 13 }}>{item.titulo}</div>
+                          <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
+                            {item.ver && <button className="btn btn-ghost btn-sm" title="Abre el Histórico solo con los movimientos de este hallazgo"
+                              onClick={() => ir("historial", item, { ver: item.ver })}>🕐 Ver en Histórico</button>}
+                            {item.custodias && item.custodias.length > 0 && <button className="btn btn-ghost btn-sm" title="Abre el Panel de Control con esa custodia filtrada, para editarla o eliminarla"
+                              onClick={() => ir("dashboard", item, focoPanel(item.custodias))}>📊 Ver en Panel</button>}
+                            {item.irProductos && <button className="btn btn-ghost btn-sm" title="Abre Productos buscando esta referencia, para corregir su categoría"
+                              onClick={() => ir("productos", item, { referencia: item.irProductos })}>🧰 Ver en Productos</button>}
+                          </div>
+                        </div>
                         {(item.textos || []).map((t, i) => (
                           <div key={i} style={{ fontFamily: "var(--mono,monospace)", fontSize: 11, color: "var(--text-dim)", marginTop: 4 }}>{t}</div>
                         ))}
@@ -3435,6 +3506,12 @@ function TabDiagnostico({ data, diag, isMobile, onEliminarCustodia }) {
 
 // ─── PANEL AYUDA ─────────────────────────────────────────────────────────────
 const CHANGELOG = [
+  { v:"v8.11.0", d:"Diciembre 2026", items:[
+    "Diagnóstico: cada hallazgo tiene ahora enlaces para ir al punto donde se originó. '🕐 Ver en Histórico' abre el Histórico solo con los movimientos de ese hallazgo (la custodia, y sus entregas y préstamos como contexto); lo que señala el Diagnóstico sale marcado en rojo y ya desplegado",
+    "'📊 Ver en Panel' abre el Panel de Control con la custodia ya filtrada (albarán, referencia y cliente), para editarla o eliminarla. En las referencias con categorías distintas, '🧰 Ver en Productos' abre Productos buscando esa referencia, para corregir la categoría",
+    "Arriba de la pantalla de destino aparece un aviso con el hallazgo y el botón '← Volver al Diagnóstico', que recupera las categorías abiertas y la posición en la lista. En el Histórico, 'Ver todo el histórico' quita el filtro",
+    "Si se entra por el menú normal, las pantallas se ven como siempre, sin filtros",
+  ]},
   { v:"v8.10.0", d:"Diciembre 2026", items:[
     "Nueva Custodia: aviso de duplicados. Antes de guardar, la app consulta la base de datos y, si ya hay una custodia con el mismo albarán, referencia y unidades (o la línea está repetida en el propio formulario), muestra quién la registró y cuándo y pide confirmación. Se puede volver a revisar, guardar solo las líneas no repetidas o guardar igualmente",
     "La comparación ignora mayúsculas, espacios, guiones y ceros a la izquierda en el albarán, y no tiene en cuenta la fecha",
@@ -3714,6 +3791,7 @@ const MANUAL_SECTIONS = [
     "Info (azul): custodias activas sin albarán, sin categoría o sin descripción.",
     "Eliminar un duplicado (solo en ordenador): en cada grupo de duplicadas, botón 🗑️ Eliminar en la línea sobrante, con confirmación. Si esa custodia ya tiene entregas o préstamos, el botón queda desactivado para no perder historial.",
     "Cada categoría se despliega o se pliega pulsando su título; si hay más de 60 hallazgos se muestran los primeros.",
+    "Para evaluar un hallazgo, cada uno tiene enlaces: 🕐 Ver en Histórico (muestra solo los movimientos de ese caso; en rojo lo que señala el Diagnóstico y, sin color, su contexto), 📊 Ver en Panel (la custodia ya filtrada, para editarla o eliminarla) y 🧰 Ver en Productos (en categorías distintas). Arriba aparece '← Volver al Diagnóstico', que deja la lista como estaba.",
   ]},
   { t:"Préstamos temporales", b:[
     "Botón: ⚠️ naranja en cada fila de custodia activa.",
@@ -3787,7 +3865,7 @@ function PanelAyuda({ onClose }) {
                 <LogoAD size={60} color="var(--accent)" />
               </div>
               <div style={{textAlign:'center'}}>
-                <div className="about-version">v8.10.0</div>
+                <div className="about-version">v8.11.0</div>
                 <div className="about-line">Gestor de Stocks y Custodias</div>
                 <div className="about-line">Recambios Ibiza S.A. · AD Parts Distribución</div>
               </div>
@@ -3887,8 +3965,8 @@ function printProductosDoc(productos) {
 }
 
 // ─── TAB PRODUCTOS ────────────────────────────────────────────────────────────
-function TabProductos({ data, onBulkUpdateRef }) {
-  const [search, setSearch] = useState('');
+function TabProductos({ data, onBulkUpdateRef, foco, onVolverDiag }) {
+  const [search, setSearch] = useState(foco?.referencia || '');
   const [editando, setEditando] = useState(null); // {refOld, referencia, producto}
   const [confirmEdit, setConfirmEdit] = useState(false);
 
@@ -3924,6 +4002,7 @@ function TabProductos({ data, onBulkUpdateRef }) {
     <div style={{ display:"flex", flexDirection:"column", height:"100%" }}>
       {/* Cabecera fija */}
       <div style={{ padding:"20px 28px 0", flexShrink:0, background:"var(--bg)" }}>
+        {foco && <BannerDiagnostico titulo={foco.titulo} detalle="Búsqueda puesta con la referencia del hallazgo. Para cambiar la categoría usa ✏️ Editar en esa referencia." onVolver={onVolverDiag} />}
         <div className="section-header">
           <div>
             <div className="section-title">Stock por producto</div>
@@ -4151,6 +4230,13 @@ function ModalCambiarPassword({ onClose }) {
 function MainApp({ onLogout, userEmail }) {
   const [data, setData] = useState(null);
   const [tab, setTab] = useState("dashboard");
+  // Navegación desde el Diagnóstico a la pantalla donde se originó un hallazgo
+  const [foco, setFoco] = useState(null);
+  const [diagAbiertos, setDiagAbiertos] = useState({});
+  const diagScroll = useRef(0);
+  const cambiarTab = id => { setFoco(null); diagScroll.current = 0; setTab(id); };
+  const irADesdeDiag = (destino, f, scrollTop) => { diagScroll.current = scrollTop; setFoco({ ...f, destino }); setTab(destino); };
+  const volverADiag = () => { setFoco(null); setTab("diagnostico"); };
   const [modal, setModal] = useState(null);
   const [selectedCustodia, setSelectedCustodia] = useState(null);
   const [prestamoTarget, setPrestamoTarget] = useState(null);
@@ -4425,7 +4511,7 @@ function MainApp({ onLogout, userEmail }) {
         </div>
         <nav className="sidebar-nav">
           {NAV_ITEMS.map(t => (
-            <button key={t.id} className={`sidebar-nav-btn ${tab === t.id ? "active" : ""}`} onClick={() => setTab(t.id)}>
+            <button key={t.id} className={`sidebar-nav-btn ${tab === t.id ? "active" : ""}`} onClick={() => cambiarTab(t.id)}>
               <span className="sidebar-nav-icon">{t.icon}</span>{t.label}
               {t.badge > 0 && <span className="badge badge-warn" style={{ marginLeft: "auto" }}>{t.badge}</span>}
             </button>
@@ -4434,7 +4520,7 @@ function MainApp({ onLogout, userEmail }) {
         <div className="sidebar-footer">
           <div className="krafted">Diseñado por <span>Yakoba Moreno</span></div>
           <div className="krafted" style={{ marginTop: 6 }}>Desarrollado en <span>Claude Code</span></div>
-          <div style={{ marginTop: 10 }}><span className="version-badge">v.8.10.0</span></div>
+          <div style={{ marginTop: 10 }}><span className="version-badge">v.8.11.0</span></div>
         </div>
       </aside>
 
@@ -4462,7 +4548,7 @@ function MainApp({ onLogout, userEmail }) {
 
       <nav className="nav">
         {NAV_ITEMS.map(t => (
-          <button key={t.id} className={`nav-btn ${tab === t.id ? "active" : ""}`} onClick={() => setTab(t.id)}>
+          <button key={t.id} className={`nav-btn ${tab === t.id ? "active" : ""}`} onClick={() => cambiarTab(t.id)}>
             {t.label}
             {t.badge > 0 && <span className="badge badge-warn">{t.badge}</span>}
           </button>
@@ -4484,13 +4570,16 @@ function MainApp({ onLogout, userEmail }) {
             onDeleteEntrega={e => !isMobile && setDeleteEntregaTarget(e)}
             onPrestamo={c => !isMobile && setPrestamoTarget(c)}
             onSaldarDeuda={handleSaldarDeuda}
+            foco={foco && foco.destino === "dashboard" ? foco : null}
+            onVolverDiag={volverADiag}
           />
         )}
         {tab === "custodias" && <div className="tab-scroll"><TabCustodias data={data} /></div>}
         {tab === "entregas"  && <div className="tab-scroll"><TabEntregas data={data} /></div>}
-        {tab === "productos" && <div style={{ flex:1, overflow:"hidden", display:"flex", flexDirection:"column" }}><TabProductos data={data} onBulkUpdateRef={handleBulkUpdateRef} /></div>}
-        {tab === "historial" && <div style={{ flex:1, overflow:"hidden", display:"flex", flexDirection:"column" }}><Historial data={data} onRevertirEntrega={handleRevertirEntrega} /></div>}
-        {tab === "diagnostico" && <div className="tab-scroll"><TabDiagnostico data={data} diag={diag} isMobile={isMobile} onEliminarCustodia={c => !isMobile && setDeleteTarget(c)} /></div>}
+        {tab === "productos" && <div style={{ flex:1, overflow:"hidden", display:"flex", flexDirection:"column" }}><TabProductos data={data} onBulkUpdateRef={handleBulkUpdateRef} foco={foco && foco.destino === "productos" ? foco : null} onVolverDiag={volverADiag} /></div>}
+        {tab === "historial" && <div style={{ flex:1, overflow:"hidden", display:"flex", flexDirection:"column" }}><Historial data={data} onRevertirEntrega={handleRevertirEntrega} foco={foco && foco.destino === "historial" ? foco : null} onQuitarFoco={() => setFoco(null)} onVolverDiag={volverADiag} /></div>}
+        {tab === "diagnostico" && <div className="tab-scroll"><TabDiagnostico data={data} diag={diag} isMobile={isMobile} onEliminarCustodia={c => !isMobile && setDeleteTarget(c)}
+          abiertos={diagAbiertos} setAbiertos={setDiagAbiertos} onIrA={irADesdeDiag} scrollInicial={diagScroll.current} /></div>}
         </div>{/* end main-inner */}
       </main>
       </div>{/* end app-main */}
