@@ -3561,6 +3561,9 @@ function TabDiagnostico({ data, diag, isMobile, onEliminarCustodia, onEliminarHu
 
 // ─── PANEL AYUDA ─────────────────────────────────────────────────────────────
 const CHANGELOG = [
+  { v:"v8.13.1", d:"Diciembre 2026", items:[
+    "Diagnóstico: junto al nombre de la pestaña aparece ahora, además del número rojo de errores, un número naranja con los hallazgos por revisar (el mismo color que la etiqueta REVISAR). Cada uno sale solo si hay algo, y al pasar el ratón por encima indica qué cuenta",
+  ]},
   { v:"v8.13.0", d:"Diciembre 2026", items:[
     "Diagnóstico: botón 🔧 Reparar en 'Entregadas que no cuadran'. Deja las unidades entregadas de la custodia igual a la suma de sus entregas vigentes y sus préstamos sin saldar. Muestra el antes y el después (entregadas y pendientes), avisa si el cambio aumenta el stock pendiente y pide confirmación",
     "No se ofrece cuando no hay entregas ni préstamos que respalden las unidades (datos antiguos importados de Excel, donde la app no puede saber si es un error) ni cuando la suma supera las unidades de la custodia: en esos casos el botón sale desactivado y explica el motivo",
@@ -3850,7 +3853,7 @@ const MANUAL_SECTIONS = [
     "Hora de registro: el listado impreso incluye la hora, minuto y segundo en que se guardó cada movimiento. Los registros anteriores a la migración de datos no la conservan y salen con '—'.",
   ]},
   { t:"Diagnóstico", b:[
-    "Pestaña 🩺 Diagnóstico: revisa todas las custodias, entregas y préstamos y muestra lo que parece un error. Se actualiza sola cada 10 segundos. Un número rojo junto al nombre de la pestaña indica cuántos errores hay.",
+    "Pestaña 🩺 Diagnóstico: revisa todas las custodias, entregas y préstamos y muestra lo que parece un error. Se actualiza sola cada 10 segundos. Junto al nombre de la pestaña, un número rojo indica cuántos errores hay y un número naranja cuántos hallazgos hay por revisar.",
     "Errores (rojo, abiertos por defecto): custodias duplicadas (mismo albarán, referencia y unidades), datos imposibles (unidades a cero o negativas, entregadas que superan las compradas, fechas futuras) y entregas o préstamos cuya custodia ya no existe.",
     "Revisar (naranja): entregadas que no cuadran con sus entregas y préstamos (los datos antiguos importados de Excel pueden salir aquí sin ser un fallo), posibles entregas repetidas, misma referencia en un albarán con otras unidades, un albarán con varios clientes y referencias con categorías distintas.",
     "Info (azul): custodias activas sin albarán, sin categoría o sin descripción.",
@@ -3932,7 +3935,7 @@ function PanelAyuda({ onClose }) {
                 <LogoAD size={60} color="var(--accent)" />
               </div>
               <div style={{textAlign:'center'}}>
-                <div className="about-version">v8.13.0</div>
+                <div className="about-version">v8.13.1</div>
                 <div className="about-line">Gestor de Stocks y Custodias</div>
                 <div className="about-line">Recambios Ibiza S.A. · AD Parts Distribución</div>
               </div>
@@ -4604,6 +4607,7 @@ function MainApp({ onLogout, userEmail }) {
   const deudasCnt = data ? (data.prestamos || []).filter(p => !p.saldado).length : 0;
   const diag = diagnosticarDatos(data);
   const diagErrores = diag.filter(c => c.nivel === "error").reduce((s, c) => s + c.items.length, 0);
+  const diagAvisos = diag.filter(c => c.nivel === "aviso").reduce((s, c) => s + c.items.length, 0);
 
   if (!data) return (
     <div className="app">
@@ -4617,7 +4621,7 @@ function MainApp({ onLogout, userEmail }) {
     { id: "entregas",   label: "Entregas", icon: "🚚" },
     { id: "productos",  label: "Productos", icon: "🧰" },
     { id: "historial",  label: "Histórico", icon: "🕐" },
-    { id: "diagnostico", label: "Diagnóstico", icon: "🩺", badge: diagErrores },
+    { id: "diagnostico", label: "Diagnóstico", icon: "🩺", badge: diagErrores, badgeAviso: diagAvisos },
   ];
   const tituloActual = NAV_ITEMS.find(t => t.id === tab)?.label || "";
 
@@ -4635,14 +4639,15 @@ function MainApp({ onLogout, userEmail }) {
           {NAV_ITEMS.map(t => (
             <button key={t.id} className={`sidebar-nav-btn ${tab === t.id ? "active" : ""}`} onClick={() => cambiarTab(t.id)}>
               <span className="sidebar-nav-icon">{t.icon}</span>{t.label}
-              {t.badge > 0 && <span className="badge badge-warn" style={{ marginLeft: "auto" }}>{t.badge}</span>}
+              {t.badge > 0 && <span className="badge badge-warn" title={t.badge + (t.badge > 1 ? " errores" : " error")} style={{ marginLeft: "auto" }}>{t.badge}</span>}
+              {t.badgeAviso > 0 && <span className="badge" title={t.badgeAviso + " por revisar"} style={{ background: NIVELES_DIAG.aviso.color, marginLeft: t.badge > 0 ? 0 : "auto" }}>{t.badgeAviso}</span>}
             </button>
           ))}
         </nav>
         <div className="sidebar-footer">
           <div className="krafted">Diseñado por <span>Yakoba Moreno</span></div>
           <div className="krafted" style={{ marginTop: 6 }}>Desarrollado en <span>Claude Code</span></div>
-          <div style={{ marginTop: 10 }}><span className="version-badge">v.8.13.0</span></div>
+          <div style={{ marginTop: 10 }}><span className="version-badge">v.8.13.1</span></div>
         </div>
       </aside>
 
@@ -4672,7 +4677,8 @@ function MainApp({ onLogout, userEmail }) {
         {NAV_ITEMS.map(t => (
           <button key={t.id} className={`nav-btn ${tab === t.id ? "active" : ""}`} onClick={() => cambiarTab(t.id)}>
             {t.label}
-            {t.badge > 0 && <span className="badge badge-warn">{t.badge}</span>}
+            {t.badge > 0 && <span className="badge badge-warn" title={t.badge + (t.badge > 1 ? " errores" : " error")}>{t.badge}</span>}
+            {t.badgeAviso > 0 && <span className="badge" title={t.badgeAviso + " por revisar"} style={{ background: NIVELES_DIAG.aviso.color }}>{t.badgeAviso}</span>}
           </button>
         ))}
       </nav>
