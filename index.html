@@ -544,6 +544,17 @@ function detectarDuplicadasNuevas(nuevas, existentes) {
   return res;
 }
 
+// Qué valor de "entregadas" respaldan las entregas vigentes y los préstamos sin saldar, y si
+// se puede corregir sola. Si no hay nada que lo respalde (dato antiguo de Excel) o la suma
+// supera las unidades de la custodia, no se ofrece: lo decide una persona.
+function planReparacionEntregadas(c, ent, pre) {
+  const esperado = ent + pre, actual = Number(c.udsEntregadas), total = Number(c.udsTotales);
+  let bloqueo = "";
+  if (esperado === 0) bloqueo = "No hay entregas ni préstamos registrados que respalden esas unidades (suele ser un dato antiguo importado de Excel). La app no puede saber si es un error: revísalo a mano.";
+  else if (esperado > total) bloqueo = `Las entregas y préstamos suman ${esperado}, más que las ${total} uds. de la custodia. Hay que revisar las entregas a mano.`;
+  return { custodiaId: c.id, actual, esperado, total, ent, pre, bloqueo };
+}
+
 // Revisa todos los datos y devuelve una lista de categorías con sus hallazgos.
 // nivel: "error" (casi seguro un fallo), "aviso" (conviene revisar), "info" (datos incompletos).
 function diagnosticarDatos(data) {
@@ -608,11 +619,15 @@ function diagnosticarDatos(data) {
   entregas.forEach(e => { sumEnt[e.custodiaId] = (sumEnt[e.custodiaId] || 0) + Number(e.uds || 0); });
   prestamos.forEach(p => { if (!p.saldado) sumPre[p.custodiaId] = (sumPre[p.custodiaId] || 0) + Number(p.uds || 0); });
   add("descuadre", "aviso", "⚖️", "Entregadas que no cuadran",
-    "Las unidades entregadas de la custodia no coinciden con la suma de sus entregas y préstamos sin saldar. Los datos antiguos importados desde Excel pueden salir aquí sin que sea un fallo.",
-    custodias.filter(c => Number(c.udsEntregadas) !== (sumEnt[c.id] || 0) + (sumPre[c.id] || 0)).map(c => ({
-      key: "des-" + c.id, custodias: [c], ver: { custodiaIds: [c.id] },
-      titulo: `Marca ${c.udsEntregadas} uds. entregadas, pero entregas (${sumEnt[c.id] || 0}) + préstamos sin saldar (${sumPre[c.id] || 0}) suman ${(sumEnt[c.id] || 0) + (sumPre[c.id] || 0)}`,
-    })));
+    "Las unidades entregadas de la custodia no coinciden con la suma de sus entregas y préstamos sin saldar. Los datos antiguos importados desde Excel pueden salir aquí sin que sea un fallo. Si hay entregas o préstamos que lo respalden, 🔧 Reparar deja el número como indican ellos (pide confirmación y muestra el antes y el después).",
+    custodias.filter(c => Number(c.udsEntregadas) !== (sumEnt[c.id] || 0) + (sumPre[c.id] || 0)).map(c => {
+      const plan = planReparacionEntregadas(c, sumEnt[c.id] || 0, sumPre[c.id] || 0);
+      return {
+        key: "des-" + c.id, custodias: [c], ver: { custodiaIds: [c.id] }, reparar: plan,
+        titulo: `Marca ${c.udsEntregadas} uds. entregadas, pero entregas (${plan.ent}) + préstamos sin saldar (${plan.pre}) suman ${plan.esperado}`,
+        textos: [plan.bloqueo ? "🔧 No se puede reparar sola: " + plan.bloqueo : `🔧 Reparar dejaría ${plan.esperado} entregadas y ${plan.total - plan.esperado} pendientes (ahora: ${plan.actual} y ${plan.total - plan.actual}).`],
+      };
+    }));
 
   // 5. Posibles entregas repetidas
   add("entregasRepetidas", "aviso", "🚚", "Posibles entregas repetidas",
@@ -1502,7 +1517,7 @@ function ModalNuevaEntrega({ data, onClose, onSave }) {
 }
 
 // ─── MODAL CONFIRMACIÓN ──────────────────────────────────────────────────────
-function ModalConfirmar({ titulo, mensaje, detalles, tipo = "danger", labelConfirm = "Confirmar", onConfirm, onClose }) {
+function ModalConfirmar({ titulo, mensaje, detalles, tipo = "danger", labelConfirm = "Confirmar", pie = "Esta acción no se puede deshacer.", onConfirm, onClose }) {
   const colors = tipo === "danger"
     ? { bg: "rgba(226,6,19,0.08)", border: "rgba(226,6,19,0.3)", btn: "#E20613", icon: "🗑️" }
     : { bg: "rgba(255,140,0,0.08)", border: "rgba(255,140,0,0.3)", btn: "#ff8c00", icon: "⚠️" };
@@ -1522,7 +1537,7 @@ function ModalConfirmar({ titulo, mensaje, detalles, tipo = "danger", labelConfi
           )}
         </div>
         <div style={{ fontFamily: "var(--mono,monospace)", fontSize: 11, color: "var(--text-dim)", textAlign: "center", marginBottom: 20 }}>
-          Esta acción no se puede deshacer.
+          {pie}
         </div>
         <div className="form-actions" style={{ justifyContent: "center", gap: 16 }}>
           <button className="btn btn-ghost" style={{ minWidth: 120 }} onClick={onClose}>Cancelar</button>
@@ -3395,7 +3410,7 @@ const NIVELES_DIAG = {
 };
 const MAX_ITEMS_DIAG = 60;
 
-function TabDiagnostico({ data, diag, isMobile, onEliminarCustodia, onEliminarHuerfana, abiertos, setAbiertos, onIrA, scrollInicial }) {
+function TabDiagnostico({ data, diag, isMobile, onEliminarCustodia, onEliminarHuerfana, onReparar, abiertos, setAbiertos, onIrA, scrollInicial }) {
   const raiz = useRef(null);
   // Al volver desde otra pantalla se recupera la posición en la lista
   useEffect(() => {
@@ -3471,6 +3486,10 @@ function TabDiagnostico({ data, diag, isMobile, onEliminarCustodia, onEliminarHu
                               onClick={() => ir("historial", item, { ver: item.ver })}>🕐 Ver en Histórico</button>}
                             {item.custodias && item.custodias.length > 0 && <button className="btn btn-ghost btn-sm" title="Abre el Panel de Control con esa custodia filtrada, para editarla o eliminarla"
                               onClick={() => ir("dashboard", item, focoPanel(item.custodias))}>📊 Ver en Panel</button>}
+                            {item.reparar && !isMobile && <button className="btn btn-primary btn-sm" disabled={!!item.reparar.bloqueo}
+                              title={item.reparar.bloqueo ? "No se puede reparar sola: " + item.reparar.bloqueo : "Corrige las unidades entregadas (pide confirmación)"}
+                              style={item.reparar.bloqueo ? { opacity: 0.4, cursor: "not-allowed" } : undefined}
+                              onClick={() => onReparar(item)}>🔧 Reparar</button>}
                             {item.eliminarHuerfana && !isMobile && <button className="btn btn-danger btn-sm" title="Elimina este movimiento sin custodia (pide confirmación)"
                               onClick={() => onEliminarHuerfana(item)}>🗑️ Eliminar</button>}
                             {item.irProductos && <button className="btn btn-ghost btn-sm" title="Abre Productos buscando esta referencia, para corregir su categoría"
@@ -3542,6 +3561,11 @@ function TabDiagnostico({ data, diag, isMobile, onEliminarCustodia, onEliminarHu
 
 // ─── PANEL AYUDA ─────────────────────────────────────────────────────────────
 const CHANGELOG = [
+  { v:"v8.13.0", d:"Diciembre 2026", items:[
+    "Diagnóstico: botón 🔧 Reparar en 'Entregadas que no cuadran'. Deja las unidades entregadas de la custodia igual a la suma de sus entregas vigentes y sus préstamos sin saldar. Muestra el antes y el después (entregadas y pendientes), avisa si el cambio aumenta el stock pendiente y pide confirmación",
+    "No se ofrece cuando no hay entregas ni préstamos que respalden las unidades (datos antiguos importados de Excel, donde la app no puede saber si es un error) ni cuando la suma supera las unidades de la custodia: en esos casos el botón sale desactivado y explica el motivo",
+    "Antes de aplicar el cambio se recalcula con los datos de la base de datos, por si otro ordenador ya lo corrigió o añadió entregas mientras tanto",
+  ]},
   { v:"v8.12.0", d:"Diciembre 2026", items:[
     "Panel de Control: ya no se puede eliminar una custodia que tenga entregas, entregas anuladas, préstamos o unidades marcadas como entregadas. Al pulsar 🗑️ aparece un aviso que explica el motivo, en lugar de dejar entregas huérfanas (sin cliente ni producto) en el Histórico. La comprobación se repite contra la base de datos justo antes de borrar, por si otro ordenador registró una entrega mientras tanto",
     "Diagnóstico: las entregas y préstamos sin custodia tienen ahora un botón 🗑️ Eliminar (solo en ordenador, con confirmación). No cambia ningún stock; antes de borrar se vuelve a comprobar que siguen sin custodia",
@@ -3832,6 +3856,7 @@ const MANUAL_SECTIONS = [
     "Info (azul): custodias activas sin albarán, sin categoría o sin descripción.",
     "Eliminar un duplicado (solo en ordenador): en cada grupo de duplicadas, botón 🗑️ Eliminar en la línea sobrante, con confirmación. Si esa custodia ya tiene entregas o préstamos, el botón queda desactivado para no perder historial.",
     "Cada categoría se despliega o se pliega pulsando su título; si hay más de 60 hallazgos se muestran los primeros.",
+    "Entregadas que no cuadran: botón 🔧 Reparar (solo en ordenador). Muestra el antes y el después y pide confirmación; deja las entregadas igual a la suma de sus entregas y préstamos sin saldar. Sale desactivado, con el motivo, si no hay entregas ni préstamos que lo respalden (datos antiguos de Excel) o si la suma supera las unidades de la custodia.",
     "Entregas o préstamos sin custodia: botón 🗑️ Eliminar (solo en ordenador, con confirmación). No afecta al stock, porque esa custodia ya no existe; se puede dejar como constancia o eliminar si no hace falta.",
     "Para evaluar un hallazgo, cada uno tiene enlaces: 🕐 Ver en Histórico (muestra solo los movimientos de ese caso; en rojo lo que señala el Diagnóstico y, sin color, su contexto), 📊 Ver en Panel (la custodia ya filtrada, para editarla o eliminarla) y 🧰 Ver en Productos (en categorías distintas). Arriba aparece '← Volver al Diagnóstico', que deja la lista como estaba.",
   ]},
@@ -3907,7 +3932,7 @@ function PanelAyuda({ onClose }) {
                 <LogoAD size={60} color="var(--accent)" />
               </div>
               <div style={{textAlign:'center'}}>
-                <div className="about-version">v8.12.0</div>
+                <div className="about-version">v8.13.0</div>
                 <div className="about-line">Gestor de Stocks y Custodias</div>
                 <div className="about-line">Recambios Ibiza S.A. · AD Parts Distribución</div>
               </div>
@@ -4287,6 +4312,7 @@ function MainApp({ onLogout, userEmail }) {
   const [editEntregaTarget, setEditEntregaTarget] = useState(null);
   const [deleteTarget, setDeleteTarget] = useState(null);
   const [bloqueoTarget, setBloqueoTarget] = useState(null);     // custodia que no se puede eliminar (y por qué)
+  const [repararTarget, setRepararTarget] = useState(null);   // hallazgo "entregadas que no cuadran" a reparar
   const [huerfanaTarget, setHuerfanaTarget] = useState(null);   // entrega/préstamo sin custodia a eliminar
   const [deleteEntregaTarget, setDeleteEntregaTarget] = useState(null);
   const [saveStatus, setSaveStatus] = useState("saved");
@@ -4478,6 +4504,21 @@ function MainApp({ onLogout, userEmail }) {
     setDeleteTarget(null);
   }, "No se pudo eliminar la custodia. Inténtalo de nuevo.");
 
+  // Reparar "entregadas que no cuadran": deja udsEntregadas = entregas vigentes + préstamos sin saldar.
+  // Se recalcula con los datos de la base de datos en el momento de confirmar, no con los de la pantalla.
+  const handleReparar = ({ custodiaId }) => persistGuard(async () => {
+    const fresh = await loadData();
+    const c = fresh.custodias.find(x => x.id === custodiaId);
+    setRepararTarget(null);
+    if (!c) { setData(fresh); alert("Esa custodia ya no existe, así que no se ha cambiado nada."); return; }
+    const suma = (lista, f) => (lista || []).filter(x => x.custodiaId === custodiaId && f(x)).reduce((t, x) => t + Number(x.uds || 0), 0);
+    const plan = planReparacionEntregadas(c, suma(fresh.entregas, () => true), suma(fresh.prestamos, p => !p.saldado));
+    if (plan.actual === plan.esperado) { setData(fresh); alert("Esta custodia ya cuadra (alguien la ha corregido). No se ha cambiado nada."); return; }
+    if (plan.bloqueo) { setData(fresh); alert("Ya no se puede reparar sola: " + plan.bloqueo); return; }
+    await dbUpdate('custodias', custodiaId, toRow({ udsEntregadas: plan.esperado }, CUSTODIA_FIELDS));
+    setData({ ...fresh, custodias: fresh.custodias.map(x => x.id === custodiaId ? { ...x, udsEntregadas: plan.esperado } : x) });
+  }, "No se pudo reparar. Inténtalo de nuevo.");
+
   // Elimina una entrega o préstamo cuya custodia ya no existe (no toca ningún stock)
   const handleDeleteHuerfana = ({ tabla, id }) => persistGuard(async () => {
     const fresh = await loadData();
@@ -4601,7 +4642,7 @@ function MainApp({ onLogout, userEmail }) {
         <div className="sidebar-footer">
           <div className="krafted">Diseñado por <span>Yakoba Moreno</span></div>
           <div className="krafted" style={{ marginTop: 6 }}>Desarrollado en <span>Claude Code</span></div>
-          <div style={{ marginTop: 10 }}><span className="version-badge">v.8.12.0</span></div>
+          <div style={{ marginTop: 10 }}><span className="version-badge">v.8.13.0</span></div>
         </div>
       </aside>
 
@@ -4659,7 +4700,7 @@ function MainApp({ onLogout, userEmail }) {
         {tab === "entregas"  && <div className="tab-scroll"><TabEntregas data={data} /></div>}
         {tab === "productos" && <div style={{ flex:1, overflow:"hidden", display:"flex", flexDirection:"column" }}><TabProductos data={data} onBulkUpdateRef={handleBulkUpdateRef} foco={foco && foco.destino === "productos" ? foco : null} onVolverDiag={volverADiag} /></div>}
         {tab === "historial" && <div style={{ flex:1, overflow:"hidden", display:"flex", flexDirection:"column" }}><Historial data={data} onRevertirEntrega={handleRevertirEntrega} foco={foco && foco.destino === "historial" ? foco : null} onQuitarFoco={() => setFoco(null)} onVolverDiag={volverADiag} /></div>}
-        {tab === "diagnostico" && <div className="tab-scroll"><TabDiagnostico data={data} diag={diag} isMobile={isMobile} onEliminarCustodia={pedirEliminar} onEliminarHuerfana={item => !isMobile && setHuerfanaTarget(item)}
+        {tab === "diagnostico" && <div className="tab-scroll"><TabDiagnostico data={data} diag={diag} isMobile={isMobile} onEliminarCustodia={pedirEliminar} onEliminarHuerfana={item => !isMobile && setHuerfanaTarget(item)} onReparar={item => !isMobile && setRepararTarget(item)}
           abiertos={diagAbiertos} setAbiertos={setDiagAbiertos} onIrA={irADesdeDiag} scrollInicial={diagScroll.current} /></div>}
         </div>{/* end main-inner */}
       </main>
@@ -4706,6 +4747,27 @@ function MainApp({ onLogout, userEmail }) {
           onClose={() => setBloqueoTarget(null)}
         />
       )}
+      {repararTarget && (() => {
+        const r = repararTarget.reparar, c = (data.custodias.find(x => x.id === r.custodiaId)) || {};
+        const pendAntes = r.total - r.actual, pendDespues = r.total - r.esperado;
+        return (
+          <ModalConfirmar
+            titulo="¿Reparar las unidades entregadas?"
+            tipo="warning"
+            labelConfirm="🔧 Sí, reparar"
+            pie="Solo cambia el número de unidades entregadas de esta custodia."
+            mensaje={`${c.cliente} · ${c.referencia} · ${c.producto}`}
+            detalles={<>
+              <div>Entregadas: <b>{r.actual}</b> → <b>{r.esperado}</b></div>
+              <div>Pendientes en custodia: <b>{pendAntes}</b> → <b>{pendDespues}</b></div>
+              <div style={{ marginTop: 8 }}>Motivo: {r.ent} uds. en entregas + {r.pre} uds. en préstamos sin saldar = {r.esperado}.</div>
+              {pendDespues > pendAntes && <div style={{ marginTop: 8, color: "#ff8c00" }}>⚠️ Esto aumenta el stock pendiente en {pendDespues - pendAntes} ud.: confirma que siguen físicamente en el almacén.</div>}
+            </>}
+            onConfirm={() => handleReparar(r)}
+            onClose={() => setRepararTarget(null)}
+          />
+        );
+      })()}
       {huerfanaTarget && (
         <ModalConfirmar
           titulo="¿Eliminar este movimiento sin custodia?"
