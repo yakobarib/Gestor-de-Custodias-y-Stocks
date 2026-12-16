@@ -3561,6 +3561,10 @@ function TabDiagnostico({ data, diag, isMobile, onEliminarCustodia, onEliminarHu
 
 // ─── PANEL AYUDA ─────────────────────────────────────────────────────────────
 const CHANGELOG = [
+  { v:"v8.14.0", d:"Diciembre 2026", items:[
+    "Móvil: ahora es solo de consulta. El menú muestra únicamente Custodias, Entregas, Productos e Histórico (ya no aparecen el Panel de Control ni el Diagnóstico) y la app arranca en Custodias",
+    "Productos en móvil: se quita el botón ✏️ Editar, para que no se pueda modificar nada desde el teléfono. En ordenador todo sigue igual",
+  ]},
   { v:"v8.13.1", d:"Diciembre 2026", items:[
     "Diagnóstico: junto al nombre de la pestaña aparece ahora, además del número rojo de errores, un número naranja con los hallazgos por revisar (el mismo color que la etiqueta REVISAR). Cada uno sale solo si hay algo, y al pasar el ratón por encima indica qué cuenta",
   ]},
@@ -3789,6 +3793,10 @@ const CHANGELOG = [
 ];
 
 const MANUAL_SECTIONS = [
+  { t:"En el móvil", b:[
+    "El móvil es solo de consulta de stock: el menú tiene Custodias, Entregas, Productos e Histórico, sin Panel de Control ni Diagnóstico.",
+    "No se puede crear, editar, eliminar ni revertir nada desde el teléfono; para eso hay que entrar desde un ordenador. Sí se puede buscar, filtrar, desplegar movimientos e imprimir o previsualizar documentos.",
+  ]},
   { t:"Iniciar sesión", b:[
     "Accede con el email y contraseña que te haya dado tu administrador.",
     "Sin registro abierto: solo entran las cuentas creadas para el equipo.",
@@ -3935,7 +3943,7 @@ function PanelAyuda({ onClose }) {
                 <LogoAD size={60} color="var(--accent)" />
               </div>
               <div style={{textAlign:'center'}}>
-                <div className="about-version">v8.13.1</div>
+                <div className="about-version">v8.14.0</div>
                 <div className="about-line">Gestor de Stocks y Custodias</div>
                 <div className="about-line">Recambios Ibiza S.A. · AD Parts Distribución</div>
               </div>
@@ -4035,7 +4043,7 @@ function printProductosDoc(productos) {
 }
 
 // ─── TAB PRODUCTOS ────────────────────────────────────────────────────────────
-function TabProductos({ data, onBulkUpdateRef, foco, onVolverDiag }) {
+function TabProductos({ data, onBulkUpdateRef, foco, onVolverDiag, soloLectura }) {
   const [search, setSearch] = useState(foco?.referencia || '');
   const [editando, setEditando] = useState(null); // {refOld, referencia, producto}
   const [confirmEdit, setConfirmEdit] = useState(false);
@@ -4101,7 +4109,7 @@ function TabProductos({ data, onBulkUpdateRef, foco, onVolverDiag }) {
               <th style={{textAlign:"right",width:70}}>Uds.</th>
               <th style={{textAlign:"right",width:70}}>Total</th>
               <th style={{width:100}}>Alertas</th>
-              <th style={{width:80}}>Editar</th>
+              {!soloLectura && <th style={{width:80}}>Editar</th>}
             </tr></thead>
             <tbody>
               {productos.map(p => (
@@ -4116,7 +4124,7 @@ function TabProductos({ data, onBulkUpdateRef, foco, onVolverDiag }) {
                     {i === 0 && <td rowSpan={Object.keys(p.almacenes).length} style={{ verticalAlign:"middle" }}>
                       {p.tieneDeuda && <span className="tag tag-orange">⚠️ Préstamo activo</span>}
                     </td>}
-                    {i === 0 && <td rowSpan={Object.keys(p.almacenes).length} style={{ verticalAlign:"middle" }}>
+                    {i === 0 && !soloLectura && <td rowSpan={Object.keys(p.almacenes).length} style={{ verticalAlign:"middle" }}>
                       <button className="btn btn-sm" style={{ background:"rgba(0,45,90,0.1)", color:"var(--blue2)", border:"1px solid rgba(0,45,90,0.2)" }}
                         onClick={() => setEditando({ refOld: p.referencia, referencia: p.referencia, productoOld: p.producto, producto: p.producto, categoria: p.categoria })}>
                         ✏️ Editar
@@ -4128,7 +4136,7 @@ function TabProductos({ data, onBulkUpdateRef, foco, onVolverDiag }) {
               <tr style={{ borderTop:"2px solid var(--border)", background:"var(--surface2)" }}>
                 <td colSpan="5" style={{ fontFamily:"var(--mono,monospace)", fontWeight:700, textAlign:"right", fontSize:11 }}>TOTAL GENERAL</td>
                 <td style={{ textAlign:"right", fontWeight:700, color:"var(--green)", fontFamily:"var(--mono,monospace)", fontSize:15 }}>{totalGeneral}</td>
-                <td colSpan="2"></td>
+                <td colSpan={soloLectura ? 1 : 2}></td>
               </tr>
             </tbody>
           </table>
@@ -4299,7 +4307,9 @@ function ModalCambiarPassword({ onClose }) {
 // ─── APP ──────────────────────────────────────────────────────────────────────
 function MainApp({ onLogout, userEmail }) {
   const [data, setData] = useState(null);
-  const [tab, setTab] = useState("dashboard");
+  const isMobile = typeof window !== 'undefined' && window.innerWidth < 768;
+  // En móvil solo hay consulta: se arranca en Custodias (no hay Panel de Control ni Diagnóstico)
+  const [tab, setTab] = useState(isMobile ? "custodias" : "dashboard");
   // Navegación desde el Diagnóstico a la pantalla donde se originó un hallazgo
   const [foco, setFoco] = useState(null);
   const [diagAbiertos, setDiagAbiertos] = useState({});
@@ -4322,7 +4332,6 @@ function MainApp({ onLogout, userEmail }) {
   const [showAyuda, setShowAyuda] = useState(false);
   const [showConfig, setShowConfig] = useState(false);
   const [showChangePassword, setShowChangePassword] = useState(false);
-  const isMobile = typeof window !== 'undefined' && window.innerWidth < 768;
   const [fontSize, setFontSize] = useState(() => localStorage.getItem('ri-fontsize') || 'md');
   const [darkMode, setDarkMode] = useState(() => localStorage.getItem('ri-theme') !== 'light');
   const savingRef = useRef(false);
@@ -4605,7 +4614,7 @@ function MainApp({ onLogout, userEmail }) {
 
   const activasCnt = data ? data.custodias.filter(c => c.udsTotales - c.udsEntregadas > 0).length : 0;
   const deudasCnt = data ? (data.prestamos || []).filter(p => !p.saldado).length : 0;
-  const diag = diagnosticarDatos(data);
+  const diag = isMobile ? [] : diagnosticarDatos(data);
   const diagErrores = diag.filter(c => c.nivel === "error").reduce((s, c) => s + c.items.length, 0);
   const diagAvisos = diag.filter(c => c.nivel === "aviso").reduce((s, c) => s + c.items.length, 0);
 
@@ -4624,6 +4633,7 @@ function MainApp({ onLogout, userEmail }) {
     { id: "diagnostico", label: "Diagnóstico", icon: "🩺", badge: diagErrores, badgeAviso: diagAvisos },
   ];
   const tituloActual = NAV_ITEMS.find(t => t.id === tab)?.label || "";
+  const NAV_VISIBLES = isMobile ? NAV_ITEMS.filter(t => ["custodias", "entregas", "productos", "historial"].includes(t.id)) : NAV_ITEMS;
 
   return (
     <div className="app-shell">
@@ -4636,7 +4646,7 @@ function MainApp({ onLogout, userEmail }) {
           </div>
         </div>
         <nav className="sidebar-nav">
-          {NAV_ITEMS.map(t => (
+          {NAV_VISIBLES.map(t => (
             <button key={t.id} className={`sidebar-nav-btn ${tab === t.id ? "active" : ""}`} onClick={() => cambiarTab(t.id)}>
               <span className="sidebar-nav-icon">{t.icon}</span>{t.label}
               {t.badge > 0 && <span className="badge badge-warn" title={t.badge + (t.badge > 1 ? " errores" : " error")} style={{ marginLeft: "auto" }}>{t.badge}</span>}
@@ -4647,7 +4657,7 @@ function MainApp({ onLogout, userEmail }) {
         <div className="sidebar-footer">
           <div className="krafted">Diseñado por <span>Yakoba Moreno</span></div>
           <div className="krafted" style={{ marginTop: 6 }}>Desarrollado en <span>Claude Code</span></div>
-          <div style={{ marginTop: 10 }}><span className="version-badge">v.8.13.1</span></div>
+          <div style={{ marginTop: 10 }}><span className="version-badge">v.8.14.0</span></div>
         </div>
       </aside>
 
@@ -4674,7 +4684,7 @@ function MainApp({ onLogout, userEmail }) {
       </header>
 
       <nav className="nav">
-        {NAV_ITEMS.map(t => (
+        {NAV_VISIBLES.map(t => (
           <button key={t.id} className={`nav-btn ${tab === t.id ? "active" : ""}`} onClick={() => cambiarTab(t.id)}>
             {t.label}
             {t.badge > 0 && <span className="badge badge-warn" title={t.badge + (t.badge > 1 ? " errores" : " error")}>{t.badge}</span>}
@@ -4704,7 +4714,7 @@ function MainApp({ onLogout, userEmail }) {
         )}
         {tab === "custodias" && <div className="tab-scroll"><TabCustodias data={data} /></div>}
         {tab === "entregas"  && <div className="tab-scroll"><TabEntregas data={data} /></div>}
-        {tab === "productos" && <div style={{ flex:1, overflow:"hidden", display:"flex", flexDirection:"column" }}><TabProductos data={data} onBulkUpdateRef={handleBulkUpdateRef} foco={foco && foco.destino === "productos" ? foco : null} onVolverDiag={volverADiag} /></div>}
+        {tab === "productos" && <div style={{ flex:1, overflow:"hidden", display:"flex", flexDirection:"column" }}><TabProductos data={data} soloLectura={isMobile} onBulkUpdateRef={handleBulkUpdateRef} foco={foco && foco.destino === "productos" ? foco : null} onVolverDiag={volverADiag} /></div>}
         {tab === "historial" && <div style={{ flex:1, overflow:"hidden", display:"flex", flexDirection:"column" }}><Historial data={data} onRevertirEntrega={handleRevertirEntrega} foco={foco && foco.destino === "historial" ? foco : null} onQuitarFoco={() => setFoco(null)} onVolverDiag={volverADiag} /></div>}
         {tab === "diagnostico" && <div className="tab-scroll"><TabDiagnostico data={data} diag={diag} isMobile={isMobile} onEliminarCustodia={pedirEliminar} onEliminarHuerfana={item => !isMobile && setHuerfanaTarget(item)} onReparar={item => !isMobile && setRepararTarget(item)}
           abiertos={diagAbiertos} setAbiertos={setDiagAbiertos} onIrA={irADesdeDiag} scrollInicial={diagScroll.current} /></div>}
