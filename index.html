@@ -3296,6 +3296,7 @@ function printEntregasDoc(titulo, filas) {
 function TabEntregas({ data }) {
   const [filterCliente, setFilterCliente] = useState("");
   const [filterRef,     setFilterRef]     = useState("");
+  const [filterAlmacen, setFilterAlmacen] = useState("");
 
   // Enriquecer entregas con datos de custodia
   const entregasRicas = data.entregas.map(e => {
@@ -3303,21 +3304,19 @@ function TabEntregas({ data }) {
     return { ...e, cliente: c.cliente, referencia: c.referencia, producto: c.producto, almacen: c.almacen, albaranCustodia: c.albaran };
   });
 
-  // Los dos filtros se suman: al elegir uno, el otro solo ofrece lo que tiene entregas con el primero
-  const unicos = (filas, campo) => [...new Set(filas.map(e => e[campo]).filter(Boolean))].sort();
-  const clientes = unicos(filterRef ? entregasRicas.filter(e => e.referencia === filterRef) : entregasRicas, "cliente");
-  const referencias = unicos(filterCliente ? entregasRicas.filter(e => e.cliente === filterCliente) : entregasRicas, "referencia");
-  const cambiarCliente = v => {
-    setFilterCliente(v);
-    if (v && filterRef && !entregasRicas.some(e => e.cliente === v && e.referencia === filterRef)) setFilterRef("");
-  };
-  const cambiarRef = v => {
-    setFilterRef(v);
-    if (v && filterCliente && !entregasRicas.some(e => e.referencia === v && e.cliente === filterCliente)) setFilterCliente("");
-  };
+  // Los tres filtros se suman: cada desplegable solo ofrece lo que tiene entregas con los otros ya elegidos.
+  // La lista de ubicaciones sale de los datos reales: si aparece una nueva, sale sola
+  const cumple = (e, salvo) =>
+    (salvo === "cliente" || !filterCliente || e.cliente === filterCliente) &&
+    (salvo === "ref"     || !filterRef     || e.referencia === filterRef) &&
+    (salvo === "almacen" || !filterAlmacen || e.almacen === filterAlmacen);
+  const opciones = (campo, salvo) => [...new Set(entregasRicas.filter(e => cumple(e, salvo)).map(e => e[campo]).filter(Boolean))].sort();
+  const clientes = opciones("cliente", "cliente");
+  const referencias = opciones("referencia", "ref");
+  const almacenes = opciones("almacen", "almacen");
 
   // Agrupar para vista por cliente
-  const gruposCliente = filterCliente && !filterRef
+  const gruposCliente = filterCliente && !filterRef && !filterAlmacen
     ? agruparEntregas(data.entregas.filter(e => {
         const c = data.custodias.find(x => x.id === e.custodiaId);
         return c?.cliente === filterCliente;
@@ -3326,12 +3325,14 @@ function TabEntregas({ data }) {
 
   const porCliente = gruposCliente;
 
-  const porRef = filterRef
-    ? [...entregasRicas].filter(e => e.referencia === filterRef && (!filterCliente || e.cliente === filterCliente))
+  // Con referencia, con ubicación o con varios filtros a la vez: lista de entregas, de la más reciente a la más antigua
+  const porRef = filterRef || filterAlmacen
+    ? [...entregasRicas].filter(e => cumple(e, ""))
         .sort((a, b) => (b.fecha || "").localeCompare(a.fecha || ""))
     : [];
+  const partesFiltro = [filterCliente, filterRef && "Ref: " + filterRef, filterAlmacen && "Ubicación: " + filterAlmacen].filter(Boolean);
 
-  const nada = !filterCliente && !filterRef;
+  const nada = !filterCliente && !filterRef && !filterAlmacen;
   const totalCliente = gruposCliente.reduce((s, g) => s + g.totalUds, 0);
   const totalRef = porRef.reduce((s, e) => s + e.uds, 0);
 
@@ -3422,31 +3423,36 @@ function TabEntregas({ data }) {
       <div className="section-header">
         <div>
           <div className="section-title">Entregas realizadas</div>
-          <div className="section-sub">Consulta por cliente, por referencia de producto o por las dos a la vez</div>
+          <div className="section-sub">Consulta por cliente, referencia o ubicación, solos o combinados</div>
         </div>
       </div>
       <div className="search-bar" style={{ marginBottom: 20 }}>
         <select className="filter-select" style={{ flex: 1 }} value={filterCliente}
-          onChange={e => cambiarCliente(e.target.value)}>
+          onChange={e => setFilterCliente(e.target.value)}>
           <option value="">— Filtrar por Cliente —</option>
           {clientes.map(c => <option key={c} value={c}>{c}</option>)}
         </select>
         <select className="filter-select" style={{ flex: 1 }} value={filterRef}
-          onChange={e => cambiarRef(e.target.value)}>
+          onChange={e => setFilterRef(e.target.value)}>
           <option value="">— Filtrar por Referencia —</option>
           {referencias.map(r => <option key={r} value={r}>{r}</option>)}
+        </select>
+        <select className="filter-select" style={{ flex: 1 }} value={filterAlmacen}
+          onChange={e => setFilterAlmacen(e.target.value)}>
+          <option value="">— Filtrar por Ubicación —</option>
+          {almacenes.map(a => <option key={a} value={a}>{a}</option>)}
         </select>
       </div>
 
       {nada && (
         <div className="empty">
           <div className="empty-icon">🚚</div>
-          <div className="empty-title">Selecciona un cliente o una referencia</div>
-          <div className="empty-sub">Puedes elegir uno de los dos o los dos a la vez para ver las entregas de un cliente en una referencia</div>
+          <div className="empty-title">Selecciona un cliente, una referencia o una ubicación</div>
+          <div className="empty-sub">Puedes elegir uno, dos o los tres a la vez, por ejemplo las entregas de un cliente en una referencia y una ubicación</div>
         </div>
       )}
 
-      {filterCliente && !filterRef && (
+      {filterCliente && !filterRef && !filterAlmacen && (
         <div>
           <div style={{ display:"flex", justifyContent:"space-between", alignItems:"center", marginBottom:12 }}>
             <div>
@@ -3461,17 +3467,17 @@ function TabEntregas({ data }) {
         </div>
       )}
 
-      {filterRef && (
+      {(filterRef || filterAlmacen) && (
         <div>
           <div style={{ display:"flex", justifyContent:"space-between", alignItems:"center", marginBottom:12 }}>
             <div>
-              <div className="section-title" style={{ fontSize: fs(14) }}>{filterCliente ? filterCliente + " · " : ""}Ref: {filterRef}</div>
+              <div className="section-title" style={{ fontSize: fs(14) }}>{partesFiltro.join(" · ")}</div>
               <div className="section-sub">
-                {porRef[0]?.producto} · {porRef.length} entregas · <strong style={{color:"var(--accent)"}}>{totalRef} uds. entregadas en total</strong>
+                {filterRef && porRef[0] ? porRef[0].producto + " · " : ""}{porRef.length} {porRef.length === 1 ? "entrega" : "entregas"} · <strong style={{color:"var(--accent)"}}>{totalRef} uds. entregadas en total</strong>
               </div>
             </div>
             <div style={{ display:"flex", gap:8 }}>
-              <button className="btn btn-primary" onClick={() => printEntregasDoc(filterCliente ? `Entregas — ${filterCliente} — Ref. ${filterRef}` : `Entregas — Ref. ${filterRef}`, porRef)}>🖨️ Imprimir</button>
+              <button className="btn btn-primary" onClick={() => printEntregasDoc(`Entregas — ${partesFiltro.join(" — ")}`, porRef)}>🖨️ Imprimir</button>
             </div>
           </div>
           <EntregaTable filas={porRef} total={totalRef} />
@@ -3706,6 +3712,9 @@ function TabDiagnostico({ data, diag, isMobile, onEliminarCustodia, onEliminarHu
 
 // ─── PANEL AYUDA ─────────────────────────────────────────────────────────────
 const CHANGELOG = [
+  { v:"v8.17.0", d:"Diciembre 2026", items:[
+    "Entregas: nuevo filtro por ubicación (CENTRAL, MONTECRISTO...), igual que en Custodias. Los tres filtros (cliente, referencia y ubicación) se suman y cada desplegable solo ofrece lo que tiene entregas con los otros elegidos. La lista de ubicaciones sale de los datos, así que si aparece una nueva sale sola",
+  ]},
   { v:"v8.16.0", d:"Diciembre 2026", items:[
     "Diagnóstico: en 'Entregadas que no cuadran', cuando el contador marca más unidades que las entregas registradas, nuevo botón ➕ Registrar entrega que falta. Pide la fecha real, el operario y, si lo hay, el albarán de salida, y crea esa entrega en el historial con su número correlativo. No cambia el stock (esas unidades ya figuraban como entregadas) y no imprime nada. Antes de guardar vuelve a comprobar los datos en la base de datos",
     "Custodias: los filtros de cliente, referencia y ubicación ahora se suman, igual que en Entregas. Con dos o tres filtros sale una sola tabla con cliente, albarán, referencia, producto, almacén, unidades, total de pendientes e Imprimir. Cada desplegable solo ofrece lo que existe con los otros filtros elegidos",
@@ -4002,7 +4011,7 @@ const MANUAL_SECTIONS = [
     "Botón Imprimir en las tres vistas — la de ubicación es útil para repasar el stock físicamente en el almacén.",
   ]},
   { t:"Pestaña Entregas", b:[
-    "Filtra por cliente o por referencia, o por las dos a la vez, para ver todas las entregas realizadas. En la lista por referencia se ve a qué cliente y a qué albarán de custodia pertenece cada entrega.",
+    "Filtra por cliente, por referencia o por ubicación, solos o combinados (los tres a la vez si quieres), para ver todas las entregas realizadas. En la lista por referencia se ve a qué cliente y a qué albarán de custodia pertenece cada entrega.",
     "Numeración automática: cada entrega lleva su número (000001, 000002...).",
     "Botón Imprimir disponible.",
   ]},
@@ -4109,7 +4118,7 @@ function PanelAyuda({ onClose }) {
                 <LogoAD size={60} color="var(--accent)" />
               </div>
               <div style={{textAlign:'center'}}>
-                <div className="about-version">v8.16.0</div>
+                <div className="about-version">v8.17.0</div>
                 <div className="about-line">Gestor de Stocks y Custodias</div>
                 <div className="about-line">Recambios Ibiza S.A. · AD Parts Distribución</div>
               </div>
@@ -4845,7 +4854,7 @@ function MainApp({ onLogout, userEmail }) {
         <div className="sidebar-footer">
           <div className="krafted">Diseñado por <span>Yakoba Moreno</span></div>
           <div className="krafted" style={{ marginTop: 6 }}>Desarrollado en <span>Claude Code</span></div>
-          <div style={{ marginTop: 10 }}><span className="version-badge">v.8.16.0</span></div>
+          <div style={{ marginTop: 10 }}><span className="version-badge">v.8.17.0</span></div>
         </div>
       </aside>
 
