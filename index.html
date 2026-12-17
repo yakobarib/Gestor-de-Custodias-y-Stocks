@@ -652,6 +652,18 @@ const FORMATO_ALBARAN = /^(\d{6}|P\d{4,6})$/;   // 6 cifras, o P + nº de pedido
 // Pedido «P»: compra apuntada con su nº de pedido como adelanto de stock, a la espera del albarán real
 const esPedidoP = c => /^P\d+$/i.test(String(c.albaran || "").trim());
 const PEDIDO_P_DIAS_AVISO = 30;
+// Stock real de una custodia. Un pedido «P» (sin albarán todavía) se ve en las listas pero NO cuenta como stock
+// (ni en las tarjetas, ni en los totales, ni se puede entregar) hasta que se le asigna el albarán real.
+const stockReal = c => esPedidoP(c) ? 0 : Number(c.udsTotales) - Number(c.udsEntregadas);
+// Nº de albarán de una custodia; si es un pedido «P», resaltado para que se note que está pendiente
+function AlbaranP({ c }) {
+  if (!esPedidoP(c)) return <>{c.albaran || "—"}</>;
+  return <span className="tag tag-orange" style={{ fontWeight: 700, whiteSpace: "nowrap" }}
+    title="Pedido pendiente de albarán: no cuenta como stock hasta que le pongas el albarán real">📦 {c.albaran}</span>;
+}
+function MarcaPedido({ c }) {
+  return esPedidoP(c) ? <span style={{ marginLeft: 6 }}><AlbaranP c={c} /></span> : null;
+}
 // Avisos pospuestos: se guardan en la tabla diagnostico_revisados (categoría "pospuesto") con la fecha en que
 // vuelven a avisar al final de la clave: "pospuesto|P31735|CLIENTE|2027-01-10". Así no hace falta tocar la base de datos.
 const POSPUESTO = "pospuesto";
@@ -1792,13 +1804,13 @@ function ModalNuevaEntrega({ data, onClose, onSave }) {
   // Clientes con stock activo
   const clientesActivos = [...new Set(
     data.custodias
-      .filter(c => c.udsTotales - c.udsEntregadas > 0)
+      .filter(c => stockReal(c) > 0)
       .map(c => c.cliente)
   )].sort();
 
   // Custodias activas del cliente seleccionado
   const custodiasCliente = data.custodias.filter(
-    c => c.cliente === clienteSeleccionado && c.udsTotales - c.udsEntregadas > 0
+    c => c.cliente === clienteSeleccionado && stockReal(c) > 0
   );
 
   const setCantidad = (id, val) => setCantidades(prev => ({ ...prev, [id]: val }));
@@ -1806,7 +1818,7 @@ function ModalNuevaEntrega({ data, onClose, onSave }) {
   // Líneas con unidades > 0
   const lineasValidas = custodiasCliente.filter(c => {
     const v = Number(cantidades[c.id]);
-    return v > 0 && v <= c.udsTotales - c.udsEntregadas;
+    return v > 0 && v <= stockReal(c);
   });
 
   const totalUds = lineasValidas.reduce((s, c) => s + Number(cantidades[c.id]), 0);
@@ -1903,7 +1915,7 @@ function ModalNuevaEntrega({ data, onClose, onSave }) {
                 </thead>
                 <tbody>
                   {custodiasCliente.map((c, i) => {
-                    const disponibles = c.udsTotales - c.udsEntregadas;
+                    const disponibles = stockReal(c);
                     const val = cantidades[c.id] || "";
                     const numVal = Number(val);
                     const isOver = numVal > disponibles;
@@ -2321,12 +2333,12 @@ function Dashboard({ data, isMobile, onNuevaCustodia, onNuevaEntrega, onEntrega,
     .sort((a, b) => (b.fecha || "").localeCompare(a.fecha || ""))
     : [];
 
-  const activasCnt = data.custodias.filter(c => c.udsTotales - c.udsEntregadas > 0).length;
+  const activasCnt = data.custodias.filter(c => stockReal(c) > 0).length;
   const clientesCnt = new Set(data.custodias.map(c => c.cliente)).size;
   // Pendiente en custodia de una categoría: en litros (según la descripción) o en unidades
   const pendienteCategoria = (categoria, enLitros) => data.custodias.reduce((s, c) => {
     if (c.categoria !== categoria) return s;
-    const pendientes = c.udsTotales - c.udsEntregadas;
+    const pendientes = stockReal(c);
     if (pendientes <= 0) return s;
     return s + (enLitros ? pendientes * parseLitrosPorUnidad(c.producto) : pendientes);
   }, 0);
@@ -2400,7 +2412,7 @@ function Dashboard({ data, isMobile, onNuevaCustodia, onNuevaEntrega, onEntrega,
       <div className="section-header" style={{ marginTop: 16 }}>
         <div>
           <div className="section-title">Stock en custodia</div>
-          <div className="section-sub">{ningunoSeleccionado ? "Escribe un nombre, referencia o elige un cliente" : filterEstado === "COMPLETAS" ? `${entregasCliente.length} entregas realizadas` : `${filtered.length} custodias activas`}</div>
+          <div className="section-sub">{ningunoSeleccionado ? "Escribe un nombre, referencia o elige un cliente" : filterEstado === "COMPLETAS" ? `${entregasCliente.length} entregas realizadas` : `${filtered.length} custodias activas${filtered.some(esPedidoP) ? ` · ${filtered.filter(esPedidoP).length} ${filtered.filter(esPedidoP).length === 1 ? "pedido «P» pendiente" : "pedidos «P» pendientes"} de albarán (no cuentan como stock)` : ""}`}</div>
         </div>
         {!isMobile && (
           <div style={{ display: "flex", gap: 10 }}>
@@ -2494,21 +2506,22 @@ function Dashboard({ data, isMobile, onNuevaCustodia, onNuevaEntrega, onEntrega,
             </thead>
             <tbody>
               {filtered.map(c => {
-                const pendientes = c.udsTotales - c.udsEntregadas;
+                const pendientes = stockReal(c);
+                const esP = esPedidoP(c);
                 const deudas = custodiaDeudas[c.id] || [];
                 return (
                   <tr key={c.id}>
-                    <td style={{ fontWeight: 700 }}>
+                    <td style={{ fontWeight: 700, boxShadow: esP ? "inset 3px 0 0 #ff8c00" : undefined }}>
                       {c.cliente}
                       {deudas.length > 0 && <span className="tag tag-accent" style={{ marginLeft: 6 }}>⚠️ DEUDA</span>}
                     </td>
-                    <td style={{ color: "var(--text-dim)" }}>{c.albaran || "—"}</td>
+                    <td style={{ color: "var(--text-dim)" }}><AlbaranP c={c} /></td>
                     <td style={{ fontFamily: "var(--mono,monospace)", fontWeight: 700, color: "var(--text)" }}>{c.referencia}</td>
                     <td style={{ maxWidth: 280, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{c.producto}</td>
                     <td><span className="tag tag-accent">{c.almacen}</span></td>
                     <td style={{ textAlign: "right", whiteSpace:"nowrap" }}>{c.udsTotales}</td>
                     <td style={{ textAlign: "right", whiteSpace:"nowrap" }}>{c.udsEntregadas}</td>
-                    <td style={{ fontFamily:"var(--mono,monospace)", fontWeight:700, color: pendientes>0 ? "var(--green)" : "var(--text-dim)", textAlign:"right" }}>{pendientes}</td>
+                    <td style={{ fontFamily:"var(--mono,monospace)", fontWeight:700, color: esP ? "#ff8c00" : pendientes>0 ? "var(--green)" : "var(--text-dim)", textAlign:"right" }} title={esP ? "Pedido pendiente de albarán: aún no cuenta como stock" : undefined}>{pendientes}</td>
                     <td style={{ color: "var(--text-dim)" }}>{fmt(c.fecha)}</td>
                     <td>
                       <div style={{ display:"flex", gap:4, flexWrap:"nowrap", alignItems:"center" }}>
@@ -3284,7 +3297,7 @@ function Clientes({ data }) {
   data.custodias.forEach(c => {
     if (!map[c.cliente]) map[c.cliente] = { custodias: 0, pendientes: 0, almacenes: new Set() };
     map[c.cliente].custodias++;
-    map[c.cliente].pendientes += c.udsTotales - c.udsEntregadas;
+    map[c.cliente].pendientes += stockReal(c);
     if (c.almacen && c.almacen !== "CONTINUACION") map[c.cliente].almacenes.add(c.almacen);
   });
 
@@ -3332,9 +3345,9 @@ function Clientes({ data }) {
 function printCustodiasDoc(titulo, filas, allCustodias) {
   const date = fmtNow();
   const rows = filas.map(c => {
-    const pend = c.udsTotales - c.udsEntregadas;
+    const pend = stockReal(c);
     return `<tr>
-      <td>${c.cliente}</td>
+      <td>${c.cliente}${esPedidoP(c) ? ' <b style="color:#b45309">(PEDIDO ' + c.albaran + ')</b>' : ''}</td>
       <td>${c.referencia}</td>
       <td>${c.producto}</td>
       <td>${c.almacen}</td>
@@ -3345,7 +3358,7 @@ function printCustodiasDoc(titulo, filas, allCustodias) {
     </tr>`;
   }).join('');
 
-  const totalPend = filas.reduce((s,c) => s + (c.udsTotales - c.udsEntregadas), 0);
+  const totalPend = filas.reduce((s,c) => s + stockReal(c), 0);
   const html = `<!DOCTYPE html><html lang="es"><head><meta charset="UTF-8">
 <title>${titulo}</title>
 <style>
@@ -3405,7 +3418,7 @@ function TabCustodias({ data }) {
   const nFiltros = [filterCliente, filterRef, filterAlmacen].filter(Boolean).length;
   const filtradas = activas.filter(c => cumple(c, ""))
     .sort((a, b) => a.cliente.localeCompare(b.cliente) || a.referencia.localeCompare(b.referencia));
-  const totalFiltradas = filtradas.reduce((s, c) => s + (c.udsTotales - c.udsEntregadas), 0);
+  const totalFiltradas = filtradas.reduce((s, c) => s + stockReal(c), 0);
   const partesFiltro = [filterCliente, filterRef && "Ref: " + filterRef, filterAlmacen && "Ubicación: " + filterAlmacen].filter(Boolean);
 
   const porCliente = filterCliente
@@ -3421,8 +3434,8 @@ function TabCustodias({ data }) {
         .sort((a, b) => a.cliente.localeCompare(b.cliente) || a.referencia.localeCompare(b.referencia))
     : [];
 
-  const totalPorRef = porRef.reduce((s,c) => s + (c.udsTotales - c.udsEntregadas), 0);
-  const totalPorAlmacen = porAlmacen.reduce((s,c) => s + (c.udsTotales - c.udsEntregadas), 0);
+  const totalPorRef = porRef.reduce((s,c) => s + stockReal(c), 0);
+  const totalPorAlmacen = porAlmacen.reduce((s,c) => s + stockReal(c), 0);
 
   const nada = !filterCliente && !filterRef && !filterAlmacen;
 
@@ -3489,13 +3502,13 @@ function TabCustodias({ data }) {
                 {filtradas.map(c => (
                   <tr key={c.id}>
                     <td style={{fontWeight:700,whiteSpace:"nowrap"}}>{c.cliente}</td>
-                    <td style={{fontFamily:"var(--mono,monospace)",color:"var(--text-dim)"}}>{c.albaran || "—"}</td>
+                    <td style={{fontFamily:"var(--mono,monospace)",color:"var(--text-dim)"}}><AlbaranP c={c} /></td>
                     <td style={{fontFamily:"var(--mono,monospace)",fontWeight:700,color:"var(--text)"}}>{c.referencia}</td>
                     <td>{c.producto}</td>
                     <td><span className="tag tag-accent">{c.almacen}</span></td>
                     <td style={{textAlign:"right"}}>{c.udsTotales}</td>
                     <td style={{textAlign:"right"}}>{c.udsEntregadas}</td>
-                    <td style={{textAlign:"right",fontWeight:700,color:"var(--green)"}}>{c.udsTotales - c.udsEntregadas}</td>
+                    <td style={{textAlign:"right",fontWeight:700,color:esPedidoP(c) ? "#ff8c00" : "var(--green)"}}>{stockReal(c)}</td>
                     <td style={{color:"var(--text-dim)"}}>{fmt(c.fecha)}</td>
                   </tr>
                 ))}
@@ -3516,7 +3529,7 @@ function TabCustodias({ data }) {
           <div style={{ display:"flex", justifyContent:"space-between", alignItems:"center", marginBottom:12 }}>
             <div>
               <div className="section-title" style={{ fontSize: fs(14) }}>{filterCliente}</div>
-              <div className="section-sub">{porCliente.length} líneas activas · {porCliente.reduce((s,c)=>s+(c.udsTotales-c.udsEntregadas),0)} uds. pendientes</div>
+              <div className="section-sub">{porCliente.length} líneas activas · {porCliente.reduce((s,c)=>s+stockReal(c),0)} uds. pendientes</div>
             </div>
             <div style={{ display:"flex", gap:8 }}>
               <button className="btn btn-primary" onClick={() => printCustodiasDoc(`Stock en custodia — ${filterCliente}`, porCliente)}>🖨️ Imprimir</button>
@@ -3533,15 +3546,15 @@ function TabCustodias({ data }) {
               </tr></thead>
               <tbody>
                 {porCliente.map(c => {
-                  const pend = c.udsTotales - c.udsEntregadas;
+                  const pend = stockReal(c);
                   return (
                     <tr key={c.id}>
-                      <td style={{fontFamily:"var(--mono,monospace)",fontWeight:700,color:"var(--text)"}}>{c.referencia}</td>
+                      <td style={{fontFamily:"var(--mono,monospace)",fontWeight:700,color:"var(--text)"}}>{c.referencia}<MarcaPedido c={c} /></td>
                       <td>{c.producto}</td>
                       <td><span className="tag tag-accent">{c.almacen}</span></td>
                       <td style={{textAlign:"right"}}>{c.udsTotales}</td>
                       <td style={{textAlign:"right"}}>{c.udsEntregadas}</td>
-                      <td style={{textAlign:"right",fontWeight:700,color:"var(--green)"}}>{pend}</td>
+                      <td style={{textAlign:"right",fontWeight:700,color:esPedidoP(c) ? "#ff8c00" : "var(--green)"}}>{pend}</td>
                       <td style={{color:"var(--text-dim)"}}>{fmt(c.fecha)}</td>
                     </tr>
                   );
@@ -3577,14 +3590,14 @@ function TabCustodias({ data }) {
               </tr></thead>
               <tbody>
                 {porRef.map(c => {
-                  const pend = c.udsTotales - c.udsEntregadas;
+                  const pend = stockReal(c);
                   return (
                     <tr key={c.id}>
-                      <td style={{fontWeight:700}}>{c.cliente}</td>
+                      <td style={{fontWeight:700}}>{c.cliente}<MarcaPedido c={c} /></td>
                       <td><span className="tag tag-accent">{c.almacen}</span></td>
                       <td style={{textAlign:"right"}}>{c.udsTotales}</td>
                       <td style={{textAlign:"right"}}>{c.udsEntregadas}</td>
-                      <td style={{textAlign:"right",fontWeight:700,color:"var(--green)"}}>{pend}</td>
+                      <td style={{textAlign:"right",fontWeight:700,color:esPedidoP(c) ? "#ff8c00" : "var(--green)"}}>{pend}</td>
                       <td style={{color:"var(--text-dim)"}}>{fmt(c.fecha)}</td>
                     </tr>
                   );
@@ -3625,15 +3638,15 @@ function TabCustodias({ data }) {
               </tr></thead>
               <tbody>
                 {porAlmacen.map(c => {
-                  const pend = c.udsTotales - c.udsEntregadas;
+                  const pend = stockReal(c);
                   return (
                     <tr key={c.id}>
                       <td style={{fontWeight:700}}>{c.cliente}</td>
-                      <td style={{fontFamily:"var(--mono,monospace)",fontWeight:700,color:"var(--text)"}}>{c.referencia}</td>
+                      <td style={{fontFamily:"var(--mono,monospace)",fontWeight:700,color:"var(--text)"}}>{c.referencia}<MarcaPedido c={c} /></td>
                       <td>{c.producto}</td>
                       <td style={{textAlign:"right"}}>{c.udsTotales}</td>
                       <td style={{textAlign:"right"}}>{c.udsEntregadas}</td>
-                      <td style={{textAlign:"right",fontWeight:700,color:"var(--green)"}}>{pend}</td>
+                      <td style={{textAlign:"right",fontWeight:700,color:esPedidoP(c) ? "#ff8c00" : "var(--green)"}}>{pend}</td>
                       <td style={{color:"var(--text-dim)"}}>{fmt(c.fecha)}</td>
                     </tr>
                   );
@@ -4230,6 +4243,11 @@ function TabDiagnostico({ data, diag, isMobile, onEliminarCustodia, onEliminarHu
 
 // ─── PANEL AYUDA ─────────────────────────────────────────────────────────────
 const CHANGELOG = [
+  { v:"v8.25.0", d:"Diciembre 2026", items:[
+    "Pedidos «P» (compras apuntadas con P + nº de pedido hasta que llega el albarán): ahora se ven como tales en el Panel de Control y en Custodias. El nº de pedido sale resaltado en naranja con 📦 y, en el Panel, la fila lleva una marca naranja a la izquierda. La línea es como las demás: Compradas con las unidades del pedido, Entregadas 0 y Stock 0",
+    "Un pedido «P» NO cuenta como stock hasta que se le asigna el albarán real: no suma en las tarjetas del Panel (custodias activas, litros de lubricantes y químicos, baterías), ni en los totales de Custodias, Productos, Resumen por cliente ni en lo que se imprime. Tampoco se puede entregar ni prestar (no aparecen 🚚 ni ⚠️, ni sale en Nueva entrega) hasta que tenga albarán. Al asignarlo (Diagnóstico → 🔖 Asignar albarán, o ✏️ Editar) pasa solo a stock real",
+    "En el Panel, el texto de la tabla indica cuántos pedidos «P» hay entre las líneas mostradas. Los pedidos siguen vigilados en el Diagnóstico como hasta ahora",
+  ]},
   { v:"v8.24.0", d:"Diciembre 2026", items:[
     "Pedidos «P»: nuevo botón ⏰ Posponer aviso (solo en ordenador). Para un pedido que sigue esperando el material, deja de avisar durante 1 semana, 2 semanas, 1 mes, 2 meses o hasta el día que elijas (máximo un año), y puedes escribir el motivo. El pedido sale de las listas y de los contadores y pasa a una sección «Pospuestos» (abajo), donde se ve cuándo vuelve a avisar y quién lo pospuso. Ese día vuelve a salir solo en el Diagnóstico, así los avisos no se quedan para siempre y no te acostumbras a ignorarlos",
     "Nuevo tipo de letra: la app estrena letra «Moderna» (Inter), más actual y legible, igual que en Gestor de Rapels y Gestor de Tarifas. Se aplica a todos los menús, botones, tablas y formularios, con cifras alineadas en las tablas. Si prefieres la de siempre, en ⚙️ Configuración → Tipo de letra eliges «Clásica» (Syne y JetBrains Mono). Se recuerda en cada ordenador. Los documentos de entrega para imprimir no cambian",
@@ -4600,6 +4618,7 @@ const MANUAL_SECTIONS = [
     "Si compras algo que aún no tienes en el almacén, puedes apuntarlo como stock con el nº de pedido en el campo albarán, empezando por P (ej. P31735). Así no se te olvida que está comprado.",
     "En el Diagnóstico hay dos categorías para vigilarlos: «Pedidos P con más de 30 días sin albarán» (REVISAR) y «Pedidos P pendientes de albarán» (INFO). Cada pedido sale agrupado, con los días que lleva esperando.",
     "Cuando llegue el material, pulsa 🔖 Asignar albarán en ese pedido (solo en ordenador): escribe el albarán que le ha dado Skrit (y la fecha del albarán si quieres cambiarla) y se pone en todas sus líneas a la vez. No cambia el stock ni las entregas.",
+    "En el Panel de Control y en Custodias el pedido se ve en su línea, con el nº «P…» resaltado en naranja (📦). Mientras no tenga albarán, el stock de esa línea es 0: no suma en las tarjetas ni en los totales y no se puede entregar. Al asignar el albarán pasa a stock real.",
     "⏰ Posponer aviso (solo en ordenador): si el pedido sigue esperando y no quieres verlo cada día, elige cuánto tiempo (1 semana, 2 semanas, 1 mes, 2 meses o un día concreto, máximo un año). Sale de las listas y de los contadores y pasa a «Pospuestos» (abajo del Diagnóstico). El día elegido vuelve a avisar solo. En «Pospuestos» puedes asignar el albarán si llega antes, o ↩ Volver a avisar.",
     "No registres otra vez como custodia nueva lo que ya está apuntado como pedido: duplicarías el stock. Si lo intentas, la app te avisa.",
   ]},
@@ -4697,7 +4716,7 @@ function PanelAyuda({ onClose }) {
                 <LogoAD size={60} color="var(--accent)" />
               </div>
               <div style={{textAlign:'center'}}>
-                <div className="about-version">v8.24.0</div>
+                <div className="about-version">v8.25.0</div>
                 <div className="about-line">Gestor de Stocks y Custodias</div>
                 <div className="about-line">Recambios Ibiza S.A. · AD Parts Distribución</div>
               </div>
@@ -4809,11 +4828,11 @@ function TabProductos({ data, onBulkUpdateRef, foco, onVolverDiag, soloLectura }
 
   // Agrupar custodias activas por referencia
   const refMap = {};
-  data.custodias.filter(c => c.udsTotales - c.udsEntregadas > 0).forEach(c => {
+  data.custodias.filter(c => stockReal(c) > 0).forEach(c => {
     const key = c.referencia;
     if (!refMap[key]) refMap[key] = { referencia: c.referencia, producto: c.producto, categoria: "", almacenes: {}, totalPend: 0, tieneDeuda: false, custodias: [] };
     if (!refMap[key].categoria && c.categoria) refMap[key].categoria = c.categoria;
-    const pend = c.udsTotales - c.udsEntregadas;
+    const pend = stockReal(c);
     refMap[key].almacenes[c.almacen] = (refMap[key].almacenes[c.almacen] || 0) + pend;
     refMap[key].totalPend += pend;
     if (prestamosActivos.has(c.id)) refMap[key].tieneDeuda = true;
@@ -5486,7 +5505,7 @@ function MainApp({ onLogout, userEmail }) {
     return true;
   }, "No se pudo revertir la entrega. Inténtalo de nuevo.");
 
-  const activasCnt = data ? data.custodias.filter(c => c.udsTotales - c.udsEntregadas > 0).length : 0;
+  const activasCnt = data ? data.custodias.filter(c => stockReal(c) > 0).length : 0;
   const deudasCnt = data ? (data.prestamos || []).filter(p => !p.saldado).length : 0;
   // Los hallazgos de nivel aviso/info marcados como revisados salen de las listas y de los contadores
   const diagBruto = isMobile ? [] : diagnosticarDatos(data);
@@ -5550,7 +5569,7 @@ function MainApp({ onLogout, userEmail }) {
         <div className="sidebar-footer">
           <div className="krafted">Diseñado por <span>Yakoba Moreno</span></div>
           <div className="krafted" style={{ marginTop: 6 }}>Desarrollado en <span>Claude Code</span></div>
-          <div style={{ marginTop: 10 }}><span className="version-badge">v.8.24.0</span></div>
+          <div style={{ marginTop: 10 }}><span className="version-badge">v.8.25.0</span></div>
         </div>
       </aside>
 
@@ -5594,12 +5613,12 @@ function MainApp({ onLogout, userEmail }) {
             isMobile={isMobile}
             onNuevaCustodia={() => !isMobile && setModal("nueva")}
             onNuevaEntrega={() => !isMobile && setShowNuevaEntrega(true)}
-            onEntrega={c => setSelectedCustodia(c)}
+            onEntrega={c => { if (esPedidoP(c)) { alert("Este pedido aún no tiene albarán, así que todavía no hay stock que entregar. Asigna primero el albarán (Diagnóstico → Pedidos «P» → 🔖 Asignar albarán, o ✏️ Editar)."); return; } setSelectedCustodia(c); }}
             onDelete={pedirEliminar}
             onEditar={c => !isMobile && setEditTarget(c)}
             onEditarEntrega={e => !isMobile && setEditEntregaTarget(e)}
             onDeleteEntrega={e => !isMobile && setDeleteEntregaTarget(e)}
-            onPrestamo={c => !isMobile && setPrestamoTarget(c)}
+            onPrestamo={c => { if (isMobile) return; if (esPedidoP(c)) { alert("Este pedido aún no tiene albarán, así que todavía no hay stock que prestar. Asigna primero el albarán."); return; } setPrestamoTarget(c); }}
             onSaldarDeuda={handleSaldarDeuda}
             foco={foco && foco.destino === "dashboard" ? foco : null}
             onVolverDiag={volverADiag}
