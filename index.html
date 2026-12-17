@@ -5,8 +5,9 @@
   <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>📦</text></svg>">
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Gestor de Stock en Custodia · Recambios Ibiza</title>
+  <script>try { document.documentElement.dataset.font = localStorage.getItem('ri-fontfamily') === 'clasica' ? 'clasica' : 'moderna'; } catch (_) {}</script>
   <link rel="preconnect" href="https://fonts.googleapis.com">
-  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@700;800;900&family=JetBrains+Mono:wght@400;600;700&family=Syne:wght@400;600;700;800&family=Poppins:wght@600;700;800&display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800;900&family=JetBrains+Mono:wght@400;600;700&family=Syne:wght@400;600;700;800&family=Poppins:wght@600;700;800&display=swap" rel="stylesheet">
   <style>
 
   :root {
@@ -14,7 +15,14 @@
     --accent: #E20613; --accent-dim: rgba(226,6,19,0.12); --accent-glow: rgba(226,6,19,0.3);
     --blue2: #002D5A; --green: #4caf7d; --blue: #5b8def;
     --text: #e8eaf0; --text-dim: #7a7f8e; --text-faint: #454952;
+    /* Tipo de letra (⚙️ Configuración → Tipo de letra): Moderna = Inter (por defecto) · Clásica = Syne + JetBrains Mono */
+    --font-ui: 'Inter', system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
+    --font-mono: 'Inter', system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
+    --mono: var(--font-mono);
+    --num-variant: lining-nums tabular-nums;
   }
+  [data-font="clasica"] { --font-ui: 'Syne', sans-serif; --font-mono: 'JetBrains Mono', monospace; --mono: monospace; --num-variant: lining-nums; }
+  :root:not([data-font="clasica"]) body { -webkit-font-smoothing: antialiased; }
 
   [data-theme="light"] {
     --bg: #F4F4F4; --surface: #FFFFFF; --surface2: #F4F4F4; --border: #D8D8D8;
@@ -24,22 +32,22 @@
   }
 
   /* Cifras 'lining' en todos los textos: la fuente Syne usa por defecto números más bajos que las letras */
-  *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; font-variant-numeric: lining-nums; }
-  body { font-size: calc(16px * var(--fs, 1)); background: var(--bg); color: var(--text); font-family: 'Syne', sans-serif; min-height: 100vh; transition: background 0.2s, color 0.2s; }
+  *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; font-variant-numeric: var(--num-variant, lining-nums); }
+  body { font-size: calc(16px * var(--fs, 1)); background: var(--bg); color: var(--text); font-family: var(--font-ui); min-height: 100vh; transition: background 0.2s, color 0.2s; }
   button, input, select, textarea { font-size: calc(13.3333px * var(--fs, 1)); }
   .app { display: flex; flex-direction: column; min-height: 100vh; }
   .header { display: flex; align-items: center; justify-content: space-between; padding: 0 28px; height: 60px; background: var(--surface); border-bottom: 1px solid var(--border); position: sticky; top: 0; z-index: 100; box-shadow: 0 2px 8px rgba(0,0,0,0.08); }
   .logo { display: flex; align-items: center; gap: 12px; }
   .logo-text { font-family: 'Inter', sans-serif; font-weight: 800; font-size: calc(16px * var(--fs, 1)); letter-spacing: -0.5px; color: var(--text); white-space: nowrap; }
-  .logo-sub { font-family: 'JetBrains Mono', monospace; font-size: calc(10px * var(--fs, 1)); color: var(--text-dim); margin-top: -2px; }
+  .logo-sub { font-family: var(--font-mono); font-size: calc(10px * var(--fs, 1)); color: var(--text-dim); margin-top: -2px; }
   .header-right { display: flex; align-items: center; gap: 12px; }
-  .header-save { font-family: 'JetBrains Mono', monospace; font-size: calc(11px * var(--fs, 1)); color: var(--text-dim); background: var(--surface2); border: 1px solid var(--border); border-radius: 8px; padding: 5px 12px; }
+  .header-save { font-family: var(--font-mono); font-size: calc(11px * var(--fs, 1)); color: var(--text-dim); background: var(--surface2); border: 1px solid var(--border); border-radius: 8px; padding: 5px 12px; }
   .header-save.saved { color: var(--green); border-color: rgba(46,125,50,0.4); background: rgba(46,125,50,0.07); }
   .theme-btn-sq { width: 36px; height: 36px; border-radius: 8px; border: 1px solid var(--border); background: var(--surface2); cursor: pointer; font-size: calc(15px * var(--fs, 1)); display: flex; align-items: center; justify-content: center; transition: all 0.2s; color: var(--text); font-weight: 700; }
   .theme-btn-sq:hover { border-color: var(--accent); background: var(--accent-dim); }
   @keyframes blink-red { 0%,100% { color: #E20613; } 50% { color: rgba(226,6,19,0.25); } }
   .kpi-value.debt-pulse { animation: blink-red 1.2s ease-in-out infinite; font-weight: 900; }
-  .krafted { font-family: 'JetBrains Mono', monospace; font-size: calc(10px * var(--fs, 1)); color: var(--text-faint); margin-top: 20px; }
+  .krafted { font-family: var(--font-mono); font-size: calc(10px * var(--fs, 1)); color: var(--text-faint); margin-top: 20px; }
   .krafted span { color: var(--text); font-weight: 700; }
   /* ── Layout sticky ── */
   html, body { height: 100%; }
@@ -52,22 +60,22 @@
   .btn-green { background: #1a7f4b; color: #fff; }
   .btn-green:hover { background: #1d9458; }
   .nav { display: flex; gap: 4px; padding: 0 28px; background: var(--surface); border-bottom: 1px solid var(--border); }
-  .nav-btn { padding: 12px 18px; border: none; background: none; cursor: pointer; font-family: 'Syne', sans-serif; font-weight: 600; font-size: calc(13px * var(--fs, 1)); color: var(--text); border-bottom: 2px solid transparent; transition: all 0.15s; display: flex; align-items: center; gap: 7px; }
+  .nav-btn { padding: 12px 18px; border: none; background: none; cursor: pointer; font-family: var(--font-ui); font-weight: 600; font-size: calc(13px * var(--fs, 1)); color: var(--text); border-bottom: 2px solid transparent; transition: all 0.15s; display: flex; align-items: center; gap: 7px; }
   .nav-btn:hover { color: var(--text); }
   .nav-btn.active { color: var(--accent); border-bottom-color: var(--accent); }
-  .badge { background: var(--accent); color: #fff; border-radius: 10px; padding: 1px 6px; font-family: 'JetBrains Mono', monospace; font-size: calc(10px * var(--fs, 1)); font-weight: 700; }
+  .badge { background: var(--accent); color: #fff; border-radius: 10px; padding: 1px 6px; font-family: var(--font-mono); font-size: calc(10px * var(--fs, 1)); font-weight: 700; }
   .badge-warn { background: #E20613; }
   /* ── Panel lateral (sidebar) ── */
   .app-shell { display: flex; flex-direction: row; height: 100vh; overflow: hidden; background: var(--bg); }
   .sidebar { display: none; width: 240px; flex-shrink: 0; background: var(--surface); border: 1px solid var(--border); border-radius: 18px; flex-direction: column; padding: 20px 16px; box-shadow: 0 4px 24px rgba(0,0,0,0.18); }
   .sidebar-logo { display: flex; align-items: center; gap: 12px; padding: 0 4px 20px; }
   .sidebar-nav { display: flex; flex-direction: column; gap: 4px; flex: 1; }
-  .sidebar-nav-btn { display: flex; align-items: center; gap: 10px; width: 100%; padding: 10px 12px; border: none; border-radius: 8px; background: none; cursor: pointer; font-family: 'Syne', sans-serif; font-weight: 600; font-size: calc(13px * var(--fs, 1)); color: var(--text-dim); transition: all 0.15s; text-align: left; }
+  .sidebar-nav-btn { display: flex; align-items: center; gap: 10px; width: 100%; padding: 10px 12px; border: none; border-radius: 8px; background: none; cursor: pointer; font-family: var(--font-ui); font-weight: 600; font-size: calc(13px * var(--fs, 1)); color: var(--text-dim); transition: all 0.15s; text-align: left; }
   .sidebar-nav-btn:hover { color: var(--text); background: var(--surface2); }
   .sidebar-nav-btn.active { color: var(--accent); background: var(--accent-dim); }
   .sidebar-nav-icon { font-size: calc(15px * var(--fs, 1)); width: 18px; text-align: center; flex-shrink: 0; }
   .sidebar-footer { padding: 16px 4px 4px; border-top: 1px solid var(--border); margin-top: 12px; text-align: center; }
-  .version-badge { display: inline-block; padding: 3px 10px; border-radius: 10px; border: 1px solid var(--border); font-family: 'JetBrains Mono', monospace; font-size: calc(10px * var(--fs, 1)); color: var(--text-dim); }
+  .version-badge { display: inline-block; padding: 3px 10px; border-radius: 10px; border: 1px solid var(--border); font-family: var(--font-mono); font-size: calc(10px * var(--fs, 1)); color: var(--text-dim); }
   .app-main { flex: 1; display: flex; flex-direction: column; overflow: hidden; min-width: 0; }
   .topbar-title { display: none; font-family: 'Poppins', sans-serif; font-weight: 800; font-size: calc(20px * var(--fs, 1)); color: var(--text); }
   @media (min-width: 769px) {
@@ -82,22 +90,22 @@
   .kpis { display: grid; grid-template-columns: repeat(6,1fr); gap: 14px; margin-bottom: 24px; }
   .kpi { background: var(--surface); border: 1px solid var(--border); border-radius: 8px; padding: 18px 20px; transition: box-shadow 0.2s; }
   .kpi:hover { box-shadow: 0 4px 16px rgba(226,6,19,0.1); }
-  .kpi-label { font-family: 'JetBrains Mono', monospace; font-size: calc(10px * var(--fs, 1)); color: var(--text-dim); text-transform: uppercase; letter-spacing: 1px; margin-bottom: 8px; }
-  .kpi-value { font-family: 'JetBrains Mono', monospace; font-size: calc(28px * var(--fs, 1)); font-weight: 700; }
+  .kpi-label { font-family: var(--font-mono); font-size: calc(10px * var(--fs, 1)); color: var(--text-dim); text-transform: uppercase; letter-spacing: 1px; margin-bottom: 8px; }
+  .kpi-value { font-family: var(--font-mono); font-size: calc(28px * var(--fs, 1)); font-weight: 700; }
   .kpi-value.accent { color: var(--accent); }
   .kpi-value.green { color: var(--green); }
-  .kpi-sub { font-family: 'JetBrains Mono', monospace; font-size: calc(11px * var(--fs, 1)); color: var(--text-dim); margin-top: 4px; }
+  .kpi-sub { font-family: var(--font-mono); font-size: calc(11px * var(--fs, 1)); color: var(--text-dim); margin-top: 4px; }
   .section-header { display: flex; align-items: center; justify-content: space-between; margin-bottom: 16px; }
   .section-title { font-size: calc(16px * var(--fs, 1)); font-weight: 700; color: var(--text); }
-  .section-sub { font-family: 'JetBrains Mono', monospace; font-size: calc(11px * var(--fs, 1)); color: var(--text-dim); margin-top: 2px; }
+  .section-sub { font-family: var(--font-mono); font-size: calc(11px * var(--fs, 1)); color: var(--text-dim); margin-top: 2px; }
   .search-bar { display: flex; gap: 10px; margin-bottom: 16px; align-items: center; flex-wrap: wrap; }
-  .search-input { flex: 1; min-width: 180px; background: var(--surface); border: 1px solid var(--border); border-radius: 8px; padding: 10px 14px; font-family: 'JetBrains Mono', monospace; font-size: calc(13px * var(--fs, 1)); color: var(--text); outline: none; transition: border-color 0.15s; }
+  .search-input { flex: 1; min-width: 180px; background: var(--surface); border: 1px solid var(--border); border-radius: 8px; padding: 10px 14px; font-family: var(--font-mono); font-size: calc(13px * var(--fs, 1)); color: var(--text); outline: none; transition: border-color 0.15s; }
   .search-input:focus { border-color: var(--accent); }
   .search-input::placeholder { color: var(--text-faint); }
-  .filter-select { background: var(--surface); border: 1px solid var(--border); border-radius: 8px; padding: 10px 12px; font-family: 'JetBrains Mono', monospace; font-size: calc(13px * var(--fs, 1)); color: var(--text); outline: none; cursor: pointer; }
+  .filter-select { background: var(--surface); border: 1px solid var(--border); border-radius: 8px; padding: 10px 12px; font-family: var(--font-mono); font-size: calc(13px * var(--fs, 1)); color: var(--text); outline: none; cursor: pointer; }
   .filter-select option { background: var(--surface); }
   .table-wrap { overflow-x: auto; border-radius: 8px; border: 1px solid var(--border); }
-  table { width: 100%; border-collapse: collapse; font-family: 'JetBrains Mono', monospace; font-size: calc(12px * var(--fs, 1)); }
+  table { width: 100%; border-collapse: collapse; font-family: var(--font-mono); font-size: calc(12px * var(--fs, 1)); }
   th { background: var(--surface2); padding: 10px 14px; text-align: left; font-size: calc(10px * var(--fs, 1)); text-transform: uppercase; letter-spacing: 0.8px; color: var(--text-dim); border-bottom: 1px solid var(--border); white-space: nowrap; position: sticky; top: 0; z-index: 5; }
   td { padding: 11px 14px; border-bottom: 1px solid var(--border); vertical-align: middle; }
   tr:last-child td { border-bottom: none; }
@@ -106,7 +114,7 @@
   .stock-bar-track { background: var(--border); border-radius: 3px; height: 5px; overflow: hidden; }
   .stock-bar-fill { height: 100%; border-radius: 3px; transition: width 0.3s; }
   .stock-pct { font-size: calc(10px * var(--fs, 1)); color: var(--text-dim); margin-top: 3px; }
-  .tag { display: inline-block; padding: 2px 8px; border-radius: 4px; font-family: 'JetBrains Mono', monospace; font-size: calc(10px * var(--fs, 1)); font-weight: 600; }
+  .tag { display: inline-block; padding: 2px 8px; border-radius: 4px; font-family: var(--font-mono); font-size: calc(10px * var(--fs, 1)); font-weight: 600; }
   .tag-accent { background: var(--accent-dim); color: var(--accent); border: 1px solid var(--accent-glow); }
   .tag-green { background: rgba(46,125,50,0.1); color: var(--green); }
   .tag-blue { background: rgba(0,45,90,0.1); color: var(--blue2); }
@@ -118,7 +126,7 @@
   /* Aviso de que algo no se puede reparar solo: rojo intenso, legible en tema oscuro y claro */
   .diag-alerta { color: #FF4040; font-weight: 700; }
   [data-theme="light"] .diag-alerta { color: #C4000F; }
-  .btn { display: inline-flex; align-items: center; gap: 6px; padding: 9px 16px; border-radius: 8px; border: none; cursor: pointer; font-family: 'Syne', sans-serif; font-size: calc(13px * var(--fs, 1)); font-weight: 600; transition: all 0.15s; }
+  .btn { display: inline-flex; align-items: center; gap: 6px; padding: 9px 16px; border-radius: 8px; border: none; cursor: pointer; font-family: var(--font-ui); font-size: calc(13px * var(--fs, 1)); font-weight: 600; transition: all 0.15s; }
   .btn-primary { background: var(--accent); color: #fff; }
   .btn-primary:hover { filter: brightness(1.1); }
   .btn-ghost { background: var(--surface2); color: var(--text); border: 1px solid var(--border); }
@@ -129,7 +137,7 @@
   .modal-overlay { position: fixed; inset: 0; background: rgba(0,0,0,0.6); z-index: 200; display: flex; align-items: center; justify-content: center; padding: 20px; backdrop-filter: blur(4px); }
   .modal { background: var(--surface); border: 1px solid var(--border); border-radius: 12px; padding: 28px; width: 100%; max-width: 620px; box-shadow: 0 8px 32px rgba(0,0,0,0.3); max-height: 90vh; overflow-y: auto; }
   .modal-title { font-size: calc(18px * var(--fs, 1)); font-weight: 800; margin-bottom: 6px; color: var(--text); }
-  .modal-sub { font-family: 'JetBrains Mono', monospace; font-size: calc(11px * var(--fs, 1)); color: var(--text-dim); margin-bottom: 20px; }
+  .modal-sub { font-family: var(--font-mono); font-size: calc(11px * var(--fs, 1)); color: var(--text-dim); margin-bottom: 20px; }
   .form-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
   .form-group { display: flex; flex-direction: column; gap: 6px; }
   .form-group.full { grid-column: 1 / -1; }
@@ -141,8 +149,8 @@
   .linea-custodia-grid { display: grid; grid-template-columns: 1fr 90px 150px 140px; gap: 12px; }
   .linea-custodia-desc { grid-column: 1 / -1; }
   @media (max-width: 768px) { .linea-custodia-grid { grid-template-columns: 1fr 1fr; } .linea-custodia-grid .form-group:first-child { grid-column: 1 / -1; } }
-  label { font-family: 'JetBrains Mono', monospace; font-size: calc(10px * var(--fs, 1)); text-transform: uppercase; letter-spacing: 0.8px; color: var(--text-dim); }
-  input, select, textarea { background: var(--surface2); border: 1px solid var(--border); border-radius: 8px; padding: 10px 12px; font-family: 'JetBrains Mono', monospace; font-size: calc(13px * var(--fs, 1)); color: var(--text); outline: none; transition: border-color 0.15s; width: 100%; }
+  label { font-family: var(--font-mono); font-size: calc(10px * var(--fs, 1)); text-transform: uppercase; letter-spacing: 0.8px; color: var(--text-dim); }
+  input, select, textarea { background: var(--surface2); border: 1px solid var(--border); border-radius: 8px; padding: 10px 12px; font-family: var(--font-mono); font-size: calc(13px * var(--fs, 1)); color: var(--text); outline: none; transition: border-color 0.15s; width: 100%; }
   input:focus, select:focus, textarea:focus { border-color: var(--accent); }
   input:not([type=date]):not([type=number]), textarea { text-transform: uppercase; }
   .login-card input, input[type=password] { text-transform: none !important; }
@@ -150,7 +158,7 @@
   select option { background: var(--surface); }
   textarea { resize: vertical; min-height: 70px; }
   .form-actions { display: flex; gap: 10px; justify-content: flex-end; margin-top: 20px; }
-  .alert { border-radius: 8px; padding: 12px 16px; margin-bottom: 16px; font-family: 'JetBrains Mono', monospace; font-size: calc(12px * var(--fs, 1)); }
+  .alert { border-radius: 8px; padding: 12px 16px; margin-bottom: 16px; font-family: var(--font-mono); font-size: calc(12px * var(--fs, 1)); }
   .alert-warn { background: var(--accent-dim); border: 1px solid var(--accent-glow); color: var(--accent); }
   .alert-info { background: rgba(0,45,90,0.07); border: 1px solid rgba(0,45,90,0.2); color: var(--blue2); }
   .history-item { background: var(--surface); border: 1px solid var(--border); border-radius: 8px; padding: 10px 14px; margin-bottom: 6px; display: grid; grid-template-columns: 90px 110px 90px 1fr 56px 28px 112px; gap: 8px; align-items: center; transition: box-shadow 0.15s; }
@@ -160,19 +168,19 @@
   .history-linea { display: grid; grid-template-columns: 90px 110px 90px 1fr 56px 28px 112px; gap: 8px; align-items: baseline; }
   .history-item:hover { box-shadow: 0 2px 16px rgba(226,6,19,0.15); transform: translateY(-1px); }
   .history-actions { display: flex; gap: 4px; align-items: center; justify-content: flex-end; }
-  .history-date { font-family: 'JetBrains Mono', monospace; font-size: calc(11px * var(--fs, 1)); color: var(--text-dim); white-space: nowrap; }
+  .history-date { font-family: var(--font-mono); font-size: calc(11px * var(--fs, 1)); color: var(--text-dim); white-space: nowrap; }
   .history-client { font-weight: 700; font-size: calc(13px * var(--fs, 1)); color: var(--text); }
-  .history-product { font-family: 'JetBrains Mono', monospace; font-size: calc(11px * var(--fs, 1)); color: var(--text-dim); margin-top: 2px; }
-  .history-uds { font-family: 'JetBrains Mono', monospace; font-size: calc(18px * var(--fs, 1)); font-weight: 700; color: var(--accent); text-align: right; }
-  .history-uds-label { font-family: 'JetBrains Mono', monospace; font-size: calc(10px * var(--fs, 1)); color: var(--text-dim); }
+  .history-product { font-family: var(--font-mono); font-size: calc(11px * var(--fs, 1)); color: var(--text-dim); margin-top: 2px; }
+  .history-uds { font-family: var(--font-mono); font-size: calc(18px * var(--fs, 1)); font-weight: 700; color: var(--accent); text-align: right; }
+  .history-uds-label { font-family: var(--font-mono); font-size: calc(10px * var(--fs, 1)); color: var(--text-dim); }
   .empty { text-align: center; padding: 60px 20px; }
   .empty-icon { font-size: calc(48px * var(--fs, 1)); margin-bottom: 12px; opacity: 0.3; }
   .empty-title { font-size: calc(16px * var(--fs, 1)); font-weight: 700; color: var(--text-dim); margin-bottom: 6px; }
-  .empty-sub { font-family: 'JetBrains Mono', monospace; font-size: calc(12px * var(--fs, 1)); color: var(--text-faint); }
-  .loader { display: flex; align-items: center; justify-content: center; min-height: 300px; font-family: 'JetBrains Mono', monospace; font-size: calc(13px * var(--fs, 1)); color: var(--text-dim); gap: 10px; }
+  .empty-sub { font-family: var(--font-mono); font-size: calc(12px * var(--fs, 1)); color: var(--text-faint); }
+  .loader { display: flex; align-items: center; justify-content: center; min-height: 300px; font-family: var(--font-mono); font-size: calc(13px * var(--fs, 1)); color: var(--text-dim); gap: 10px; }
   .spinner { width: 20px; height: 20px; border: 2px solid var(--border); border-top-color: var(--accent); border-radius: 50%; animation: spin 0.8s linear infinite; }
   @keyframes spin { to { transform: rotate(360deg); } }
-  .debt-alert { background: rgba(226,6,19,0.08); border: 1px solid rgba(226,6,19,0.3); border-radius: 8px; padding: 10px 14px; display: flex; align-items: center; gap: 10px; font-family: 'JetBrains Mono', monospace; font-size: calc(12px * var(--fs, 1)); color: #E20613; margin-bottom: 8px; }
+  .debt-alert { background: rgba(226,6,19,0.08); border: 1px solid rgba(226,6,19,0.3); border-radius: 8px; padding: 10px 14px; display: flex; align-items: center; gap: 10px; font-family: var(--font-mono); font-size: calc(12px * var(--fs, 1)); color: #E20613; margin-bottom: 8px; }
   ::-webkit-scrollbar { width: 6px; height: 6px; }
   ::-webkit-scrollbar-track { background: var(--bg); }
   ::-webkit-scrollbar-thumb { background: var(--border); border-radius: 3px; }
@@ -217,23 +225,23 @@
   .ayuda-panel { background:var(--surface); border-left:1px solid var(--border); width:min(520px,100vw); height:100vh; overflow-y:auto; display:flex; flex-direction:column; box-shadow:-8px 0 32px rgba(0,0,0,0.3); }
   .ayuda-header { padding:20px 24px; border-bottom:1px solid var(--border); display:flex; justify-content:space-between; align-items:center; flex-shrink:0; }
   .ayuda-tabs { display:flex; border-bottom:1px solid var(--border); flex-shrink:0; }
-  .ayuda-tab { flex:1; padding:10px; border:none; background:none; cursor:pointer; font-family:'Syne',sans-serif; font-weight:600; font-size: calc(12px * var(--fs, 1)); color:var(--text-dim); border-bottom:2px solid transparent; transition:all 0.15s; }
+  .ayuda-tab { flex:1; padding:10px; border:none; background:none; cursor:pointer; font-family: var(--font-ui); font-weight:600; font-size: calc(12px * var(--fs, 1)); color:var(--text-dim); border-bottom:2px solid transparent; transition:all 0.15s; }
   .ayuda-tab.active { color:var(--accent); border-bottom-color:var(--accent); }
   .ayuda-body { padding:20px 24px; flex:1; }
   .ayuda-section { margin-bottom:20px; }
-  .ayuda-section h3 { font-size: calc(12px * var(--fs, 1)); text-transform:uppercase; letter-spacing:1px; color:var(--accent); margin-bottom:8px; font-family:'JetBrains Mono',monospace; }
+  .ayuda-section h3 { font-size: calc(12px * var(--fs, 1)); text-transform:uppercase; letter-spacing:1px; color:var(--accent); margin-bottom:8px; font-family: var(--font-mono); }
   .ayuda-section p, .ayuda-section li { font-size: calc(12px * var(--fs, 1)); color:var(--text-dim); line-height:1.7; }
   .ayuda-section ul { padding-left:16px; }
   .ayuda-section li { margin-bottom:4px; }
   .ayuda-section li strong { color:var(--text); }
   .version-card { background:var(--surface2); border:1px solid var(--border); border-radius:8px; padding:12px 14px; margin-bottom:10px; }
-  .version-num { font-family:'JetBrains Mono',monospace; font-weight:700; font-size: calc(13px * var(--fs, 1)); color:var(--accent); }
-  .version-date { font-family:'JetBrains Mono',monospace; font-size: calc(10px * var(--fs, 1)); color:var(--text-faint); margin-left:8px; }
+  .version-num { font-family: var(--font-mono); font-weight:700; font-size: calc(13px * var(--fs, 1)); color:var(--accent); }
+  .version-date { font-family: var(--font-mono); font-size: calc(10px * var(--fs, 1)); color:var(--text-faint); margin-left:8px; }
   .version-li { font-size: calc(11px * var(--fs, 1)); color:var(--text-dim); padding:2px 0; }
   .about-logo { text-align:center; padding:20px 0; }
-  .about-version { font-family:'JetBrains Mono',monospace; font-size: calc(28px * var(--fs, 1)); font-weight:700; color:var(--accent); }
-  .about-line { font-family:'JetBrains Mono',monospace; font-size: calc(11px * var(--fs, 1)); color:var(--text-dim); margin-top:4px; }
-  .about-kraft { font-family:'JetBrains Mono',monospace; font-size: calc(12px * var(--fs, 1)); margin-top:20px; color:var(--text-faint); }
+  .about-version { font-family: var(--font-mono); font-size: calc(28px * var(--fs, 1)); font-weight:700; color:var(--accent); }
+  .about-line { font-family: var(--font-mono); font-size: calc(11px * var(--fs, 1)); color:var(--text-dim); margin-top:4px; }
+  .about-kraft { font-family: var(--font-mono); font-size: calc(12px * var(--fs, 1)); margin-top:20px; color:var(--text-faint); }
   .about-kraft span { color:#a8e63d; font-weight:700; }
   [data-theme='light'] .about-kraft span.blue { color:#002D5A; }
 
@@ -241,15 +249,15 @@
   .login-screen { min-height:100vh; display:flex; align-items:center; justify-content:center; background:var(--bg); padding:20px; }
   .login-card { width:100%; max-width:340px; background:var(--surface); border:1px solid var(--border); border-radius:14px; padding:32px 28px; display:flex; flex-direction:column; align-items:center; text-align:center; box-shadow:0 8px 32px rgba(0,0,0,0.25); }
   .login-title { font-family:'Inter',sans-serif; font-weight:800; font-size: calc(18px * var(--fs, 1)); color:var(--text); margin-top:14px; }
-  .login-sub { font-family:'JetBrains Mono',monospace; font-size: calc(11px * var(--fs, 1)); color:var(--text-dim); margin-top:2px; }
+  .login-sub { font-family: var(--font-mono); font-size: calc(11px * var(--fs, 1)); color:var(--text-dim); margin-top:2px; }
   .login-card .form-group { width:100%; text-align:left; margin-bottom:14px; }
-  .login-error { width:100%; font-family:'JetBrains Mono',monospace; font-size: calc(12px * var(--fs, 1)); color:var(--accent); background:var(--accent-dim); border:1px solid rgba(226,6,19,0.3); border-radius:8px; padding:8px 12px; margin-bottom:4px; }
+  .login-error { width:100%; font-family: var(--font-mono); font-size: calc(12px * var(--fs, 1)); color:var(--accent); background:var(--accent-dim); border:1px solid rgba(226,6,19,0.3); border-radius:8px; padding:8px 12px; margin-bottom:4px; }
   .config-overlay { position:fixed; inset:0; z-index:250; }
   .config-panel { position:fixed; top:60px; right:12px; background:var(--surface); border:1px solid var(--border); border-radius:12px; padding:16px 20px; box-shadow:0 8px 32px rgba(0,0,0,0.25); z-index:251; min-width:220px; }
-  .config-title { font-family:'Syne',sans-serif; font-weight:700; font-size: calc(13px * var(--fs, 1)); color:var(--text); margin-bottom:14px; display:flex; align-items:center; gap:8px; }
-  .config-label { font-family:'JetBrains Mono',monospace; font-size: calc(10px * var(--fs, 1)); text-transform:uppercase; letter-spacing:1px; color:var(--text-dim); margin-bottom:8px; }
+  .config-title { font-family: var(--font-ui); font-weight:700; font-size: calc(13px * var(--fs, 1)); color:var(--text); margin-bottom:14px; display:flex; align-items:center; gap:8px; }
+  .config-label { font-family: var(--font-mono); font-size: calc(10px * var(--fs, 1)); text-transform:uppercase; letter-spacing:1px; color:var(--text-dim); margin-bottom:8px; }
   .font-size-btns { display:flex; gap:6px; }
-  .font-size-btn { flex:1; padding:7px 4px; border-radius:6px; border:1px solid var(--border); background:var(--surface2); cursor:pointer; font-family:'Syne',sans-serif; font-weight:600; color:var(--text-dim); transition:all 0.15s; text-align:center; }
+  .font-size-btn { flex:1; padding:7px 4px; border-radius:6px; border:1px solid var(--border); background:var(--surface2); cursor:pointer; font-family: var(--font-ui); font-weight:600; color:var(--text-dim); transition:all 0.15s; text-align:center; }
   .font-size-btn.active { background:var(--accent); color:#fff; border-color:var(--accent); }
   .font-size-btn:not(.active):hover { border-color:var(--accent); color:var(--accent); }
 
@@ -3910,7 +3918,7 @@ function TabEntregas({ data }) {
 
 
 // ─── PANEL CONFIGURACIÓN ─────────────────────────────────────────────────────
-function PanelConfig({ fontSize, onFontSize, onClose, data, onChangePassword }) {
+function PanelConfig({ fontSize, onFontSize, fontFamily, onFontFamily, onClose, data, onChangePassword }) {
   const sizes = [
     { key: 'sm',  label: 'A',  title: 'Pequeño',    scale: '0.9'  },
     { key: 'md',  label: 'A',  title: 'Normal',     scale: '1'    },
@@ -3952,6 +3960,17 @@ function PanelConfig({ fontSize, onFontSize, onClose, data, onChangePassword }) 
               title={s.title}
               onClick={() => { onFontSize(s.key, s.scale); onClose(); }}>
               {s.label}
+            </button>
+          ))}
+        </div>
+        <div className="config-label" style={{ marginTop: 20 }}>Tipo de letra</div>
+        <div className="font-size-btns">
+          {[{ key: "moderna", label: "Moderna", sub: "Inter" }, { key: "clasica", label: "Clásica", sub: "Syne" }].map(o => (
+            <button key={o.key}
+              className={"font-size-btn" + (fontFamily === o.key ? " active" : "")}
+              style={{ fontSize: 12 }}
+              onClick={() => { onFontFamily(o.key); onClose(); }}>
+              {o.label} <span style={{ opacity: 0.6, fontSize: 10 }}>{o.sub}</span>
             </button>
           ))}
         </div>
@@ -4213,6 +4232,7 @@ function TabDiagnostico({ data, diag, isMobile, onEliminarCustodia, onEliminarHu
 const CHANGELOG = [
   { v:"v8.24.0", d:"Diciembre 2026", items:[
     "Pedidos «P»: nuevo botón ⏰ Posponer aviso (solo en ordenador). Para un pedido que sigue esperando el material, deja de avisar durante 1 semana, 2 semanas, 1 mes, 2 meses o hasta el día que elijas (máximo un año), y puedes escribir el motivo. El pedido sale de las listas y de los contadores y pasa a una sección «Pospuestos» (abajo), donde se ve cuándo vuelve a avisar y quién lo pospuso. Ese día vuelve a salir solo en el Diagnóstico, así los avisos no se quedan para siempre y no te acostumbras a ignorarlos",
+    "Nuevo tipo de letra: la app estrena letra «Moderna» (Inter), más actual y legible, igual que en Gestor de Rapels y Gestor de Tarifas. Se aplica a todos los menús, botones, tablas y formularios, con cifras alineadas en las tablas. Si prefieres la de siempre, en ⚙️ Configuración → Tipo de letra eliges «Clásica» (Syne y JetBrains Mono). Se recuerda en cada ordenador. Los documentos de entrega para imprimir no cambian",
     "En «Pospuestos» sigue disponible 🔖 Asignar albarán (si el material llega antes) y ↩ Volver a avisar (quita el aplazamiento al momento). Al asignar el albarán, el aplazamiento se borra solo. Se guarda para todos los usuarios y no necesita ejecutar nada en Supabase",
   ]},
   { v:"v8.23.0", d:"Diciembre 2026", items:[
@@ -4505,6 +4525,9 @@ const MANUAL_SECTIONS = [
     "Sin registro abierto: solo entran las cuentas creadas para el equipo.",
     "Sesión recordada: queda guardada en este dispositivo hasta que pulses 🚪 en la cabecera para cerrarla.",
   ]},
+  { t:"Tipo de letra", b:[
+    "Dónde: ⚙️ Configuración → 'Tipo de letra'. «Moderna» (Inter, por defecto) o «Clásica» (Syne y JetBrains Mono, la de antes). Se recuerda en cada ordenador y no cambia los documentos de entrega para imprimir.",
+  ]},
   { t:"Tamaño de letra", b:[
     "Dónde: ⚙️ Configuración → 'Tamaño de letra'. Opciones: Pequeño, Normal, Grande y Extra. Cambia el tamaño de todos los textos de la app, en móvil y en ordenador.",
     "La elección se recuerda en cada dispositivo. Los documentos que se imprimen no cambian de tamaño.",
@@ -4626,7 +4649,7 @@ function PanelAyuda({ onClose }) {
     <div className="ayuda-overlay" onClick={e => e.target === e.currentTarget && onClose()}>
       <div className="ayuda-panel">
         <div className="ayuda-header">
-          <div style={{ fontFamily:"'Syne',sans-serif", fontWeight:800, fontSize: fs(16) }}>❓ Ayuda</div>
+          <div style={{ fontFamily:"var(--font-ui)", fontWeight:800, fontSize: fs(16) }}>❓ Ayuda</div>
           <button className="btn btn-ghost btn-sm" onClick={onClose}>✕ Cerrar</button>
         </div>
         <div className="ayuda-tabs">
@@ -4683,7 +4706,7 @@ function PanelAyuda({ onClose }) {
                 <div className="about-kraft" style={{marginTop:4}}>Desarrollado en <span className="blue" style={{color:'#002D5A'}}>Claude Code</span></div>
                 <div className="about-kraft" style={{marginTop:4,fontSize: fs(10),opacity:0.6}}>Anthropic Claude Sonnet 4 · Mayo–Junio 2026</div>
               </div>
-              <div style={{marginTop:16,fontFamily:"'JetBrains Mono',monospace",fontSize: fs(10),color:'var(--text-faint)',textAlign:'center'}}>
+              <div style={{marginTop:16,fontFamily:"var(--font-mono)",fontSize: fs(10),color:'var(--text-faint)',textAlign:'center'}}>
                 Base de datos: Supabase · Publicación: Netlify
               </div>
             </div>
@@ -5070,6 +5093,7 @@ function MainApp({ onLogout, userEmail }) {
   const [showConfig, setShowConfig] = useState(false);
   const [showChangePassword, setShowChangePassword] = useState(false);
   const [fontSize, setFontSize] = useState(() => localStorage.getItem('ri-fontsize') || 'md');
+  const [fontFamily, setFontFamily] = useState(() => localStorage.getItem('ri-fontfamily') === 'clasica' ? 'clasica' : 'moderna');
   const [darkMode, setDarkMode] = useState(() => localStorage.getItem('ri-theme') !== 'light');
   const savingRef = useRef(false);
   useEffect(() => {
@@ -5189,6 +5213,12 @@ function MainApp({ onLogout, userEmail }) {
     setEditTarget(null);
   }, "No se pudieron guardar los cambios. Inténtalo de nuevo.");
 
+  const handleFontFamily = (key) => {
+    const f = key === 'clasica' ? 'clasica' : 'moderna';
+    setFontFamily(f);
+    localStorage.setItem('ri-fontfamily', f);
+    document.documentElement.dataset.font = f;
+  };
   const handleFontSize = (key, scale) => {
     setFontSize(key);
     localStorage.setItem('ri-fontsize', key);
@@ -5590,6 +5620,8 @@ function MainApp({ onLogout, userEmail }) {
         <PanelConfig
           fontSize={fontSize}
           onFontSize={handleFontSize}
+          fontFamily={fontFamily}
+          onFontFamily={handleFontFamily}
           onClose={() => setShowConfig(false)}
           data={data}
           onChangePassword={() => setShowChangePassword(true)}
