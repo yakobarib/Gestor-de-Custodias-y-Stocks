@@ -644,6 +644,17 @@ const FORMATO_ALBARAN = /^(\d{6}|P\d{4,6})$/;   // 6 cifras, o P + nº de pedido
 // Pedido «P»: compra apuntada con su nº de pedido como adelanto de stock, a la espera del albarán real
 const esPedidoP = c => /^P\d+$/i.test(String(c.albaran || "").trim());
 const PEDIDO_P_DIAS_AVISO = 30;
+// Avisos pospuestos: se guardan en la tabla diagnostico_revisados (categoría "pospuesto") con la fecha en que
+// vuelven a avisar al final de la clave: "pospuesto|P31735|CLIENTE|2027-01-10". Así no hace falta tocar la base de datos.
+const POSPUESTO = "pospuesto";
+const claveBasePospuesto = (pedido, cliente) => `${POSPUESTO}|${String(pedido || "").trim().toUpperCase()}|${String(cliente || "").trim().toUpperCase()}`;
+const parsePospuesto = r => {
+  if (!r || r.categoria !== POSPUESTO) return null;
+  const m = String(r.clave || "").match(/^(.*)\|(\d{4}-\d{2}-\d{2})$/);
+  return m ? { base: m[1], hasta: m[2] } : null;
+};
+const hoyLocalISO = () => { const d = new Date(); return new Date(d.getTime() - d.getTimezoneOffset() * 60000).toISOString().slice(0, 10); };
+const sumaDiasISO = (iso, n) => new Date(Date.parse(iso + "T00:00:00Z") + n * 86400000).toISOString().slice(0, 10);
 function difiereUnDigito(a, b) {
   if (a.length !== b.length) return false;
   let d = 0;
@@ -845,6 +856,7 @@ function diagnosticarDatos(data) {
       item: {
         key: "pp-" + ord[0].id, custodias: ord, ver: { custodiaIds: ord.map(c => c.id) }, noRevisable: true,
         asignarAlbaran: { pedido: ped, cliente: ord[0].cliente, ids: ord.map(c => c.id), fecha: f0 },
+        posponer: { pedido: ped, cliente: ord[0].cliente, base: claveBasePospuesto(ped, ord[0].cliente) },
         titulo: `Pedido ${ped} · ${ord[0].cliente} — ${g.length} ${g.length === 1 ? "línea" : "líneas"}, ${uds} uds.`,
         textos: [dias === null ? "Sin fecha de registro" : `Apuntado el ${fmt(f0)}: lleva ${dias} ${dias === 1 ? "día" : "días"} sin albarán real`],
       },
@@ -1471,6 +1483,59 @@ function ModalCorregirFechaEntrega({ item, custodia, onSave, onClose }) {
         <div className="form-actions">
           <button className="btn btn-ghost" onClick={onClose}>Cancelar</button>
           <button className="btn btn-primary" onClick={handleSave}>✓ Guardar fecha</button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+// ─── MODAL POSPONER EL AVISO DE UN PEDIDO «P» ────────────────────────────────
+// El pedido sigue pendiente, pero deja de avisar hasta la fecha elegida; ese día vuelve a salir solo.
+function ModalPosponer({ categoria, item, onSave, onClose }) {
+  const p = item.posponer;
+  const hoy = hoyLocalISO();
+  const [hasta, setHasta] = useState(sumaDiasISO(hoy, 7));
+  const [nota, setNota] = useState("");
+  const yaEnviado = useRef(false);
+  const opciones = [{ d: 7, l: "1 semana" }, { d: 14, l: "2 semanas" }, { d: 30, l: "1 mes" }, { d: 60, l: "2 meses" }];
+  const handleSave = () => {
+    if (yaEnviado.current) return;
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(hasta) || hasta <= hoy) { alert("Elige una fecha posterior a hoy"); return; }
+    if (hasta > sumaDiasISO(hoy, 365)) { alert("No se puede posponer más de un año. Elige una fecha más cercana."); return; }
+    yaEnviado.current = true;
+    onSave({ pedido: p.pedido, cliente: p.cliente, hasta, nota: nota.trim(), titulo: item.titulo });
+  };
+  return (
+    <div className="modal-overlay" onClick={e => e.target === e.currentTarget && onClose()}>
+      <div className="modal">
+        <div className="modal-title">⏰ Posponer el aviso</div>
+        <div className="modal-sub">El pedido sigue pendiente; solo deja de avisar hasta la fecha que elijas</div>
+        <div className="alert alert-warn" style={{ marginBottom: 20 }}>
+          {categoria.icono} <strong>{categoria.titulo}</strong><br />{item.titulo}
+        </div>
+        <div className="form-group full" style={{ marginBottom: 12 }}>
+          <label>Volver a avisar dentro de</label>
+          <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+            {opciones.map(o => (
+              <button key={o.d} type="button" className={"btn btn-sm " + (hasta === sumaDiasISO(hoy, o.d) ? "btn-primary" : "btn-ghost")}
+                onClick={() => setHasta(sumaDiasISO(hoy, o.d))}>{o.l}</button>
+            ))}
+          </div>
+        </div>
+        <div className="form-group" style={{ marginBottom: 12 }}>
+          <label>O elige el día en que vuelve a avisar</label>
+          <input type="date" min={sumaDiasISO(hoy, 1)} max={sumaDiasISO(hoy, 365)} value={hasta} onChange={e => setHasta(e.target.value)} />
+        </div>
+        <div className="form-group full" style={{ marginBottom: 16 }}>
+          <label>Motivo (opcional)</label>
+          <textarea value={nota} onChange={e => setNota(e.target.value.toUpperCase())} placeholder="Ej: EL PROVEEDOR DICE QUE LLEGA A FINAL DE MES" autoFocus />
+        </div>
+        <div style={{ fontFamily: "var(--mono, monospace)", fontSize: fs(11), color: "var(--text-dim)", marginBottom: 16, background: "var(--accent-dim)", padding: "8px 12px", borderRadius: 6 }}>
+          ℹ️ Mientras tanto lo encontrarás abajo, en «Pospuestos», con su botón 🔖 Asignar albarán por si llega antes. Si llega la fecha y sigue sin albarán, vuelve a salir en la lista. Se guarda para todos los usuarios.
+        </div>
+        <div className="form-actions">
+          <button className="btn btn-ghost" onClick={onClose}>Cancelar</button>
+          <button className="btn btn-primary" onClick={handleSave}>⏰ Posponer hasta el {fmt(hasta)}</button>
         </div>
       </div>
     </div>
@@ -3907,7 +3972,7 @@ const NIVELES_DIAG = {
 };
 const MAX_ITEMS_DIAG = 60;
 
-function TabDiagnostico({ data, diag, isMobile, onEliminarCustodia, onEliminarHuerfana, onReparar, onRegistrarFalta, onRepararRepetida, revisados, revisadosOk, onMarcarRevisado, onVolverAvisar, onCorregirFecha, onAsignarAlbaran, abiertos, setAbiertos, onIrA, scrollInicial }) {
+function TabDiagnostico({ data, diag, isMobile, onEliminarCustodia, onEliminarHuerfana, onReparar, onRegistrarFalta, onRepararRepetida, revisados, revisadosOk, pospuestos, onPosponer, onMarcarRevisado, onVolverAvisar, onCorregirFecha, onAsignarAlbaran, abiertos, setAbiertos, onIrA, scrollInicial }) {
   const raiz = useRef(null);
   // Al volver desde otra pantalla se recupera la posición en la lista
   useEffect(() => {
@@ -3946,7 +4011,7 @@ function TabDiagnostico({ data, diag, isMobile, onEliminarCustodia, onEliminarHu
         <div className="empty">
           <div className="empty-icon">✅</div>
           <div className="empty-title">Todo en orden</div>
-          <div className="empty-sub">{revisados.length > 0 ? `Hay ${revisados.length} ${revisados.length === 1 ? "hallazgo marcado" : "hallazgos marcados"} como revisado${revisados.length === 1 ? "" : "s"} (abajo)` : "No se ha detectado ningún duplicado ni incoherencia"}</div>
+          <div className="empty-sub">{revisados.length + pospuestos.length > 0 ? [revisados.length > 0 ? `Hay ${revisados.length} ${revisados.length === 1 ? "hallazgo marcado" : "hallazgos marcados"} como revisado${revisados.length === 1 ? "" : "s"}` : "", pospuestos.length > 0 ? `${pospuestos.length} ${pospuestos.length === 1 ? "aviso pospuesto" : "avisos pospuestos"}` : ""].filter(Boolean).join(" y ") + " (abajo)" : "No se ha detectado ningún duplicado ni incoherencia"}</div>
         </div>
       ) : (
         <>
@@ -4001,6 +4066,10 @@ function TabDiagnostico({ data, diag, isMobile, onEliminarCustodia, onEliminarHu
                               onClick={() => onCorregirFecha(item)}>✏️ Corregir fecha</button>}
                             {item.asignarAlbaran && !isMobile && <button className="btn btn-primary btn-sm" title="Pone el albarán real en todas las líneas de este pedido"
                               onClick={() => onAsignarAlbaran(item)}>🔖 Asignar albarán</button>}
+                            {item.posponer && !isMobile && <button className="btn btn-ghost btn-sm" disabled={!revisadosOk}
+                              title={revisadosOk ? "Deja de avisar de este pedido hasta la fecha que elijas; ese día vuelve a salir solo" : "Falta crear la tabla de revisados en Supabase (ver supabase/migracion_diagnostico_revisados.sql)"}
+                              style={!revisadosOk ? { opacity: 0.4, cursor: "not-allowed" } : undefined}
+                              onClick={() => onPosponer(cat, item)}>⏰ Posponer aviso</button>}
                             {cat.nivel !== "error" && !item.noRevisable && !isMobile && <button className="btn btn-ghost btn-sm" disabled={!revisadosOk}
                               title={revisadosOk ? "Deja de avisar de este hallazgo porque ya lo has comprobado" : "Falta crear la tabla de revisados en Supabase (ver supabase/migracion_diagnostico_revisados.sql)"}
                               style={!revisadosOk ? { opacity: 0.4, cursor: "not-allowed" } : undefined}
@@ -4073,6 +4142,38 @@ function TabDiagnostico({ data, diag, isMobile, onEliminarCustodia, onEliminarHu
         </>
       )}
 
+      {pospuestos.length > 0 && (
+        <div style={{ background: "var(--surface)", border: "1px solid var(--border)", borderLeft: "4px solid #ff8c00", borderRadius: 8, marginTop: 20 }}>
+          <button onClick={() => setAbiertos(a => ({ ...a, __pospuestos: !a.__pospuestos }))}
+            style={{ display: "flex", alignItems: "center", gap: 10, width: "100%", padding: "12px 16px", background: "none", border: "none", cursor: "pointer", textAlign: "left", color: "var(--text)", fontFamily: "inherit" }}>
+            <span style={{ fontSize: fs(18) }}>⏰</span>
+            <span style={{ flex: 1, fontWeight: 700, fontSize: fs(14) }}>Pospuestos</span>
+            <span className="badge" style={{ background: "#ff8c00" }}>{pospuestos.length}</span>
+            <span style={{ color: "var(--text-dim)", fontSize: fs(12) }}>{abiertos.__pospuestos ? "▲" : "▼"}</span>
+          </button>
+          {abiertos.__pospuestos && (
+            <div style={{ padding: "0 16px 14px" }}>
+              {pospuestos.map(({ cat, item, registro, hasta }) => (
+                <div key={registro.id} style={{ borderTop: "1px dashed var(--border)", paddingTop: 10, marginTop: 10 }}>
+                  <div style={{ display: "flex", alignItems: "flex-start", gap: 10, flexWrap: "wrap" }}>
+                    <div style={{ flex: 1, minWidth: 220 }}>
+                      <div style={{ fontWeight: 700, fontSize: fs(13) }}>{cat.icono} {item.titulo}</div>
+                      <div style={{ fontFamily: "var(--mono,monospace)", fontSize: fs(11), color: "var(--text-dim)", marginTop: 4 }}>
+                        Vuelve a avisar el {fmt(hasta)} · pospuesto por {registro.revisadoPor || "—"} el {fmtDateTime(registro.createdAt)}{registro.nota ? " · " + registro.nota : ""}
+                      </div>
+                    </div>
+                    {item.asignarAlbaran && !isMobile && <button className="btn btn-primary btn-sm" title="Pone el albarán real en todas las líneas de este pedido"
+                      onClick={() => onAsignarAlbaran(item)}>🔖 Asignar albarán</button>}
+                    {!isMobile && <button className="btn btn-ghost btn-sm" title="Quita el aplazamiento: el pedido vuelve a aparecer en su lista"
+                      onClick={() => onVolverAvisar(registro)}>↩ Volver a avisar</button>}
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+      )}
+
       {revisados.length > 0 && (
         <div style={{ background: "var(--surface)", border: "1px solid var(--border)", borderLeft: "4px solid var(--green)", borderRadius: 8, marginTop: 20 }}>
           <button onClick={() => setAbiertos(a => ({ ...a, __revisados: !a.__revisados }))}
@@ -4110,6 +4211,10 @@ function TabDiagnostico({ data, diag, isMobile, onEliminarCustodia, onEliminarHu
 
 // ─── PANEL AYUDA ─────────────────────────────────────────────────────────────
 const CHANGELOG = [
+  { v:"v8.24.0", d:"Diciembre 2026", items:[
+    "Pedidos «P»: nuevo botón ⏰ Posponer aviso (solo en ordenador). Para un pedido que sigue esperando el material, deja de avisar durante 1 semana, 2 semanas, 1 mes, 2 meses o hasta el día que elijas (máximo un año), y puedes escribir el motivo. El pedido sale de las listas y de los contadores y pasa a una sección «Pospuestos» (abajo), donde se ve cuándo vuelve a avisar y quién lo pospuso. Ese día vuelve a salir solo en el Diagnóstico, así los avisos no se quedan para siempre y no te acostumbras a ignorarlos",
+    "En «Pospuestos» sigue disponible 🔖 Asignar albarán (si el material llega antes) y ↩ Volver a avisar (quita el aplazamiento al momento). Al asignar el albarán, el aplazamiento se borra solo. Se guarda para todos los usuarios y no necesita ejecutar nada en Supabase",
+  ]},
   { v:"v8.23.0", d:"Diciembre 2026", items:[
     "Pedidos «P»: las compras que se apuntan como stock con el nº de pedido (P31735...) hasta que llega el albarán ahora tienen seguimiento en el Diagnóstico. «Pedidos «P» con más de 30 días sin albarán» (REVISAR, suma en el número naranja de la pestaña) y «Pedidos «P» pendientes de albarán» (INFO, los de menos de 30 días). Cada pedido sale agrupado, con el cliente, las líneas, las unidades y los días que lleva esperando, de más antiguo a más reciente",
     "Botón 🔖 Asignar albarán (solo en ordenador): pide el albarán real de Skrit (y, si quieres, la fecha del albarán) y lo pone en todas las líneas del pedido de una vez, con las mismas validaciones de albarán que al crear una custodia. No cambia unidades, entregas ni stock, y deja una nota en cada línea («PEDIDO P31735 → ALBARÁN 123456»). Antes de escribir vuelve a comprobar en la base de datos que el pedido sigue pendiente",
@@ -4472,6 +4577,7 @@ const MANUAL_SECTIONS = [
     "Si compras algo que aún no tienes en el almacén, puedes apuntarlo como stock con el nº de pedido en el campo albarán, empezando por P (ej. P31735). Así no se te olvida que está comprado.",
     "En el Diagnóstico hay dos categorías para vigilarlos: «Pedidos P con más de 30 días sin albarán» (REVISAR) y «Pedidos P pendientes de albarán» (INFO). Cada pedido sale agrupado, con los días que lleva esperando.",
     "Cuando llegue el material, pulsa 🔖 Asignar albarán en ese pedido (solo en ordenador): escribe el albarán que le ha dado Skrit (y la fecha del albarán si quieres cambiarla) y se pone en todas sus líneas a la vez. No cambia el stock ni las entregas.",
+    "⏰ Posponer aviso (solo en ordenador): si el pedido sigue esperando y no quieres verlo cada día, elige cuánto tiempo (1 semana, 2 semanas, 1 mes, 2 meses o un día concreto, máximo un año). Sale de las listas y de los contadores y pasa a «Pospuestos» (abajo del Diagnóstico). El día elegido vuelve a avisar solo. En «Pospuestos» puedes asignar el albarán si llega antes, o ↩ Volver a avisar.",
     "No registres otra vez como custodia nueva lo que ya está apuntado como pedido: duplicarías el stock. Si lo intentas, la app te avisa.",
   ]},
   { t:"Avisos al grabar", b:[
@@ -4568,7 +4674,7 @@ function PanelAyuda({ onClose }) {
                 <LogoAD size={60} color="var(--accent)" />
               </div>
               <div style={{textAlign:'center'}}>
-                <div className="about-version">v8.23.0</div>
+                <div className="about-version">v8.24.0</div>
                 <div className="about-line">Gestor de Stocks y Custodias</div>
                 <div className="about-line">Recambios Ibiza S.A. · AD Parts Distribución</div>
               </div>
@@ -4952,6 +5058,7 @@ function MainApp({ onLogout, userEmail }) {
   const [bloqueoTarget, setBloqueoTarget] = useState(null);     // custodia que no se puede eliminar (y por qué)
   const [albaranTarget, setAlbaranTarget] = useState(null);     // pedido «P» al que se le asigna el albarán real
   const [fechaTarget, setFechaTarget] = useState(null);         // hallazgo «entrega anterior a la compra» cuya fecha se corrige
+  const [posponerTarget, setPosponerTarget] = useState(null);   // {cat, item} de un pedido «P» cuyo aviso se va a posponer
   const [revisarTarget, setRevisarTarget] = useState(null);     // {cat, item} que se va a marcar como revisado
   const [repetidaTarget, setRepetidaTarget] = useState(null);   // hallazgo "entregas repetidas" cuya más reciente se elimina
   const [faltaTarget, setFaltaTarget] = useState(null);       // hallazgo al que se le registra la entrega que falta
@@ -5180,6 +5287,12 @@ function MainApp({ onLogout, userEmail }) {
           if (fechaNueva) patch.fecha = fechaNueva;
           await dbUpdate('custodias', l.id, toRow(patch, CUSTODIA_FIELDS));
         }
+        // Si el pedido estaba pospuesto, ya no hace falta recordarlo
+        const base = claveBasePospuesto(pedido, cliente);
+        for (const r of (fresh.revisados || [])) {
+          const p = parsePospuesto(r);
+          if (p && p.base === base) { try { await dbDelete('diagnostico_revisados', r.id); } catch (_) { /* queda como registro viejo, no molesta */ } }
+        }
       } finally {
         try { setData(await loadData()); } catch (_) { /* el refresco automático lo recupera */ }
       }
@@ -5207,6 +5320,20 @@ function MainApp({ onLogout, userEmail }) {
       const saved = fromRow(row, REVISADO_FIELDS);
       setData(d => ({ ...d, revisados: [...(d.revisados || []).filter(r => r.clave !== saved.clave), saved] }));
     }, "No se pudo marcar como revisado. Comprueba la conexión e inténtalo de nuevo.");
+  };
+  // Pospone el aviso de un pedido «P» hasta una fecha (sustituye cualquier aplazamiento anterior del mismo pedido)
+  const handlePosponer = ({ pedido, cliente, hasta, nota, titulo }) => {
+    if (savingRef.current) return;
+    return persistGuard(async () => {
+      setPosponerTarget(null);
+      const base = claveBasePospuesto(pedido, cliente);
+      const previos = (data.revisados || []).filter(r => { const p = parsePospuesto(r); return p && p.base === base; });
+      for (const r of previos) await dbDelete('diagnostico_revisados', r.id);
+      const reg = { id: uid(), clave: base + "|" + hasta, categoria: POSPUESTO, titulo, nota, revisadoPor: userEmail || "" };
+      const [row] = await dbInsert('diagnostico_revisados', [toRow(reg, REVISADO_FIELDS)]);
+      const saved = fromRow(row, REVISADO_FIELDS);
+      setData(d => ({ ...d, revisados: [...(d.revisados || []).filter(r => !previos.some(p => p.id === r.id)), saved] }));
+    }, "No se pudo posponer el aviso. Comprueba la conexión e inténtalo de nuevo.");
   };
   const handleVolverAvisar = (registro) => persistGuard(async () => {
     await dbDelete('diagnostico_revisados', registro.id);
@@ -5336,9 +5463,21 @@ function MainApp({ onLogout, userEmail }) {
   const regPorFirma = {};
   ((data && data.revisados) || []).forEach(r => { regPorFirma[r.clave] = r; });
   const esRevisado = (cat, it) => cat.nivel !== "error" && !!regPorFirma[it.firma];
-  const diag = diagBruto.map(cat => ({ ...cat, items: cat.items.filter(it => !esRevisado(cat, it)) })).filter(cat => cat.items.length > 0);
-  const diagRevisados = [];
-  diagBruto.forEach(cat => cat.items.forEach(it => { if (esRevisado(cat, it)) diagRevisados.push({ cat, item: it, registro: regPorFirma[it.firma] }); }));
+  // Los pedidos «P» pospuestos salen de las listas y de los contadores hasta el día elegido (ese día vuelven solos)
+  const hoyISO = hoyLocalISO();
+  const posActivos = {};
+  ((data && data.revisados) || []).forEach(r => {
+    const p = parsePospuesto(r);
+    if (p && p.hasta > hoyISO && (!posActivos[p.base] || p.hasta > posActivos[p.base].hasta)) posActivos[p.base] = { ...p, registro: r };
+  });
+  const esPospuesto = it => !!(it.posponer && posActivos[it.posponer.base]);
+  const diag = diagBruto.map(cat => ({ ...cat, items: cat.items.filter(it => !esRevisado(cat, it) && !esPospuesto(it)) })).filter(cat => cat.items.length > 0);
+  const diagRevisados = [], diagPospuestos = [];
+  diagBruto.forEach(cat => cat.items.forEach(it => {
+    if (esRevisado(cat, it)) diagRevisados.push({ cat, item: it, registro: regPorFirma[it.firma] });
+    else if (esPospuesto(it)) diagPospuestos.push({ cat, item: it, registro: posActivos[it.posponer.base].registro, hasta: posActivos[it.posponer.base].hasta });
+  }));
+  diagPospuestos.sort((a, b) => a.hasta.localeCompare(b.hasta));
   const diagErrores = diag.filter(c => c.nivel === "error").reduce((s, c) => s + c.items.length, 0);
   const diagAvisos = diag.filter(c => c.nivel === "aviso").reduce((s, c) => s + c.items.length, 0);
 
@@ -5381,7 +5520,7 @@ function MainApp({ onLogout, userEmail }) {
         <div className="sidebar-footer">
           <div className="krafted">Diseñado por <span>Yakoba Moreno</span></div>
           <div className="krafted" style={{ marginTop: 6 }}>Desarrollado en <span>Claude Code</span></div>
-          <div style={{ marginTop: 10 }}><span className="version-badge">v.8.23.0</span></div>
+          <div style={{ marginTop: 10 }}><span className="version-badge">v.8.24.0</span></div>
         </div>
       </aside>
 
@@ -5441,7 +5580,7 @@ function MainApp({ onLogout, userEmail }) {
         {tab === "productos" && <div style={{ flex:1, overflow:"hidden", display:"flex", flexDirection:"column" }}><TabProductos data={data} soloLectura={isMobile} onBulkUpdateRef={handleBulkUpdateRef} foco={foco && foco.destino === "productos" ? foco : null} onVolverDiag={volverADiag} /></div>}
         {tab === "historial" && <div style={{ flex:1, overflow:"hidden", display:"flex", flexDirection:"column" }}><Historial data={data} onRevertirEntrega={handleRevertirEntrega} foco={foco && foco.destino === "historial" ? foco : null} onQuitarFoco={() => setFoco(null)} onVolverDiag={volverADiag} /></div>}
         {tab === "diagnostico" && <div className="tab-scroll"><TabDiagnostico data={data} diag={diag} isMobile={isMobile} onEliminarCustodia={pedirEliminar} onEliminarHuerfana={item => !isMobile && setHuerfanaTarget(item)} onReparar={item => !isMobile && setRepararTarget(item)} onRegistrarFalta={item => !isMobile && setFaltaTarget(item)} onRepararRepetida={item => !isMobile && setRepetidaTarget(item)}
-          revisados={diagRevisados} revisadosOk={!!data.revisadosOk} onMarcarRevisado={(cat, item) => !isMobile && setRevisarTarget({ cat, item })} onVolverAvisar={handleVolverAvisar} onCorregirFecha={item => !isMobile && setFechaTarget(item)} onAsignarAlbaran={item => !isMobile && setAlbaranTarget(item)}
+          revisados={diagRevisados} revisadosOk={!!data.revisadosOk} pospuestos={diagPospuestos} onPosponer={(cat, item) => !isMobile && setPosponerTarget({ cat, item })} onMarcarRevisado={(cat, item) => !isMobile && setRevisarTarget({ cat, item })} onVolverAvisar={handleVolverAvisar} onCorregirFecha={item => !isMobile && setFechaTarget(item)} onAsignarAlbaran={item => !isMobile && setAlbaranTarget(item)}
           abiertos={diagAbiertos} setAbiertos={setDiagAbiertos} onIrA={irADesdeDiag} scrollInicial={diagScroll.current} /></div>}
         </div>{/* end main-inner */}
       </main>
@@ -5514,6 +5653,7 @@ function MainApp({ onLogout, userEmail }) {
         const c = data.custodias.find(x => x.id === fechaTarget.custodias[0].id) || fechaTarget.custodias[0];
         return <ModalCorregirFechaEntrega item={fechaTarget} custodia={c} onSave={handleCorregirFechaEntrega} onClose={() => setFechaTarget(null)} />;
       })()}
+      {posponerTarget && <ModalPosponer categoria={posponerTarget.cat} item={posponerTarget.item} onSave={handlePosponer} onClose={() => setPosponerTarget(null)} />}
       {revisarTarget && (
         <ModalMarcarRevisado categoria={revisarTarget.cat} item={revisarTarget.item}
           onSave={handleMarcarRevisado} onClose={() => setRevisarTarget(null)} />
