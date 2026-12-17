@@ -11,6 +11,9 @@ Aplicación web para gestionar el stock que los clientes dejan en custodia (dep�
 index.html                        → versión en producción (desplegada en GitHub Pages, sirve desde la raíz)
 supabase/
   migracion_tablas_por_entidad.sql → migración de app_state (bloque único) a tablas por entidad + RLS
+  migracion_categoria_producto.sql → categoría de producto en las custodias (v8.8.0)
+  migracion_entregas_anuladas.sql  → entregas anuladas / revertidas (v8.9.0)
+  migracion_diagnostico_revisados.sql → hallazgos del Diagnóstico marcados como revisados (v8.19.0)
 APP/HTML/Archivo de versiones/    → histórico de versiones anteriores (v6.0 → v8.0.2), solo referencia
 MANUAL/
   Manual Gestor Custodias v6.0.pdf
