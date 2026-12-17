@@ -661,6 +661,33 @@ function AlbaranP({ c }) {
   return <span className="tag tag-orange" style={{ fontWeight: 700, whiteSpace: "nowrap" }}
     title="Pedido pendiente de albarán: no cuenta como stock hasta que le pongas el albarán real">📦 {c.albaran}</span>;
 }
+// Agrupa los pedidos «P» por nº de pedido + cliente. Devuelve, del más antiguo al más reciente, {dias, item}
+function agruparPedidosP(custodias, ahoraMs = Date.now()) {
+  const m = {};
+  custodias.filter(esPedidoP).forEach(c => {
+    const k = String(c.albaran).trim().toUpperCase() + "|" + String(c.cliente || "").trim().toUpperCase();
+    (m[k] = m[k] || []).push(c);
+  });
+  const porCreacion = (a, b) => String(a.createdAt || "").localeCompare(String(b.createdAt || ""));
+  return Object.values(m).map(g => {
+    const ord = g.slice().sort(porCreacion);
+    const fechas = g.map(c => String(c.fecha || "").slice(0, 10)).filter(f => /^\d{4}-\d{2}-\d{2}$/.test(f)).sort();
+    const f0 = fechas[0] || "";
+    const dias = f0 ? Math.max(0, Math.floor((ahoraMs - Date.parse(f0)) / 86400000)) : null;
+    const ped = String(ord[0].albaran).trim().toUpperCase();
+    const uds = g.reduce((s, c) => s + Number(c.udsTotales || 0), 0);
+    return {
+      dias, uds, f0,
+      item: {
+        key: "pp-" + ord[0].id, custodias: ord, ver: { custodiaIds: ord.map(c => c.id) }, noRevisable: true,
+        asignarAlbaran: { pedido: ped, cliente: ord[0].cliente, ids: ord.map(c => c.id), fecha: f0 },
+        posponer: { pedido: ped, cliente: ord[0].cliente, base: claveBasePospuesto(ped, ord[0].cliente) },
+        titulo: `Pedido ${ped} · ${ord[0].cliente} — ${g.length} ${g.length === 1 ? "línea" : "líneas"}, ${uds} uds.`,
+        textos: [dias === null ? "Sin fecha de registro" : `Apuntado el ${fmt(f0)}: lleva ${dias} ${dias === 1 ? "día" : "días"} sin albarán real`],
+      },
+    };
+  }).sort((a, b) => (b.dias === null ? -1 : b.dias) - (a.dias === null ? -1 : a.dias));
+}
 function MarcaPedido({ c }) {
   return esPedidoP(c) ? <span style={{ marginLeft: 6 }}><AlbaranP c={c} /></span> : null;
 }
@@ -864,32 +891,12 @@ function diagnosticarDatos(data) {
 
   // 10. Pedidos «P»: apuntados como stock con el nº de pedido, pendientes de poner el albarán real
   const ahoraMs = Date.now();
-  const pedidos = agrupar(custodias.filter(esPedidoP), c => String(c.albaran).trim().toUpperCase() + "|" + String(c.cliente || "").trim().toUpperCase()).map(g => {
-    const ord = g.slice().sort(porCreacion);
-    const fechas = g.map(c => String(c.fecha || "").slice(0, 10)).filter(f => /^\d{4}-\d{2}-\d{2}$/.test(f)).sort();
-    const f0 = fechas[0] || "";
-    const dias = f0 ? Math.max(0, Math.floor((ahoraMs - Date.parse(f0)) / 86400000)) : null;
-    const ped = String(ord[0].albaran).trim().toUpperCase();
-    const uds = g.reduce((t, c) => t + Number(c.udsTotales || 0), 0);
-    return {
-      dias,
-      item: {
-        key: "pp-" + ord[0].id, custodias: ord, ver: { custodiaIds: ord.map(c => c.id) }, noRevisable: true,
-        asignarAlbaran: { pedido: ped, cliente: ord[0].cliente, ids: ord.map(c => c.id), fecha: f0 },
-        posponer: { pedido: ped, cliente: ord[0].cliente, base: claveBasePospuesto(ped, ord[0].cliente) },
-        titulo: `Pedido ${ped} · ${ord[0].cliente} — ${g.length} ${g.length === 1 ? "línea" : "líneas"}, ${uds} uds.`,
-        textos: [dias === null ? "Sin fecha de registro" : `Apuntado el ${fmt(f0)}: lleva ${dias} ${dias === 1 ? "día" : "días"} sin albarán real`],
-      },
-    };
-  });
-  const masViejoPrimero = (a, b) => (b.dias === null ? -1 : b.dias) - (a.dias === null ? -1 : a.dias);
+  const pedidos = agruparPedidosP(custodias, ahoraMs);
+  const masViejoPrimero = (a, b) => (b.dias === null ? -1 : b.dias) - (a.dias === null ? -1 : a.dias);   // (la lista ya viene ordenada)
   const esViejo = x => x.dias !== null && x.dias > PEDIDO_P_DIAS_AVISO;
   add("pedidosPViejos", "aviso", "⏳", `Pedidos «P» con más de ${PEDIDO_P_DIAS_AVISO} días sin albarán`,
     "Compras que se apuntaron como stock con el nº de pedido (P + número) y llevan tiempo sin albarán real. Cuando el material llegue, 🔖 Asignar albarán pone el albarán de Skrit en todas las líneas del pedido a la vez.",
     pedidos.filter(esViejo).sort(masViejoPrimero).map(x => x.item));
-  add("pedidosP", "info", "📦", "Pedidos «P» pendientes de albarán",
-    "Compras apuntadas con el nº de pedido (P + número) a la espera de que llegue el material. Cuando llegue, 🔖 Asignar albarán pone el albarán de Skrit en todas las líneas del pedido a la vez.",
-    pedidos.filter(x => !esViejo(x)).sort(masViejoPrimero).map(x => x.item));
 
   // 9. Datos incompletos en custodias activas
   const incompletas = [];
@@ -1551,7 +1558,7 @@ function ModalPosponer({ categoria, item, onSave, onClose }) {
           <textarea value={nota} onChange={e => setNota(e.target.value.toUpperCase())} placeholder="Ej: EL PROVEEDOR DICE QUE LLEGA A FINAL DE MES" autoFocus />
         </div>
         <div style={{ fontFamily: "var(--mono, monospace)", fontSize: fs(11), color: "var(--text-dim)", marginBottom: 16, background: "var(--accent-dim)", padding: "8px 12px", borderRadius: 6 }}>
-          ℹ️ Mientras tanto lo encontrarás abajo, en «Pospuestos», con su botón 🔖 Asignar albarán por si llega antes. Si llega la fecha y sigue sin albarán, vuelve a salir en la lista. Se guarda para todos los usuarios.
+          ℹ️ Mientras tanto lo seguirás viendo en la pestaña Pedidos, y también abajo del Diagnóstico, en «Pospuestos», con su botón 🔖 Asignar albarán por si llega antes. Si llega la fecha y sigue sin albarán, vuelve a salir en la lista. Se guarda para todos los usuarios.
         </div>
         <div className="form-actions">
           <button className="btn btn-ghost" onClick={onClose}>Cancelar</button>
@@ -3996,6 +4003,118 @@ function PanelConfig({ fontSize, onFontSize, fontFamily, onFontFamily, onClose, 
   );
 }
 
+// ─── PESTAÑA PEDIDOS «P» ─────────────────────────────────────────────────────
+// Pedidos grabados como stock con nº de pedido (P + número), pendientes de que llegue el albarán real.
+function TabPedidos({ data, isMobile, posActivos, revisadosOk, onAsignarAlbaran, onPosponer, onVolverAvisar }) {
+  const [filterCliente, setFilterCliente] = useState("");
+  const [filterRef, setFilterRef] = useState("");
+  const [abiertos, setAbiertos] = useState({});
+  const todos = agruparPedidosP(data.custodias);
+
+  // Los dos filtros se suman: cada desplegable solo ofrece lo que existe con el otro ya elegido
+  const cumple = (g, salvo) =>
+    (salvo === "cliente" || !filterCliente || g.item.asignarAlbaran.cliente === filterCliente) &&
+    (salvo === "ref" || !filterRef || g.item.custodias.some(c => c.referencia === filterRef));
+  const clientes = [...new Set(todos.filter(g => cumple(g, "cliente")).map(g => g.item.asignarAlbaran.cliente).filter(Boolean))].sort();
+  const referencias = [...new Set(todos.filter(g => cumple(g, "ref")).flatMap(g => g.item.custodias.map(c => c.referencia)).filter(Boolean))].sort();
+  const lista = todos.filter(g => cumple(g, ""));
+  const totalUds = lista.reduce((s, g) => s + g.uds, 0);
+  const viejos = lista.filter(g => g.dias !== null && g.dias > PEDIDO_P_DIAS_AVISO).length;
+  const cat = { icono: "⏳", titulo: `Pedidos «P» con más de ${PEDIDO_P_DIAS_AVISO} días sin albarán` };
+
+  return (
+    <div>
+      <div className="section-header">
+        <div>
+          <div className="section-title">Pedidos pendientes de albarán</div>
+          <div className="section-sub">
+            {lista.length} {lista.length === 1 ? "pedido" : "pedidos"} · {totalUds} uds. previstas{viejos > 0 ? ` · ${viejos} con más de ${PEDIDO_P_DIAS_AVISO} días` : ""} · no cuentan como stock hasta que tengan albarán
+          </div>
+        </div>
+      </div>
+
+      <div className="search-bar" style={{ marginBottom: 20 }}>
+        <select className="filter-select" style={{ flex: 1 }} value={filterCliente} onChange={e => setFilterCliente(e.target.value)}>
+          <option value="">— Filtrar por Cliente —</option>
+          {clientes.map(c => <option key={c} value={c}>{c}</option>)}
+        </select>
+        <select className="filter-select" style={{ flex: 1 }} value={filterRef} onChange={e => setFilterRef(e.target.value)}>
+          <option value="">— Filtrar por Referencia —</option>
+          {referencias.map(r => <option key={r} value={r}>{r}</option>)}
+        </select>
+      </div>
+
+      {lista.length === 0 ? (
+        <div className="empty">
+          <div className="empty-icon">📦</div>
+          <div className="empty-title">{todos.length === 0 ? "No hay pedidos pendientes de albarán" : "Sin resultados"}</div>
+          <div className="empty-sub">{todos.length === 0 ? "Los pedidos que grabes con P + nº de pedido (ej. P31735) aparecerán aquí hasta que les pongas el albarán real" : "No hay pedidos que coincidan con los filtros"}</div>
+        </div>
+      ) : (
+        <div className="table-wrap">
+          <table>
+            <thead><tr>
+              <th>Pedido</th><th>Cliente</th><th style={{ textAlign: "right" }}>Líneas</th><th style={{ textAlign: "right" }}>Uds.</th>
+              <th>Apuntado</th><th style={{ textAlign: "right" }}>Espera</th>
+              {!isMobile && <th>Acciones</th>}
+            </tr></thead>
+            <tbody>
+              {lista.map(g => {
+                const it = g.item, a = it.asignarAlbaran;
+                const abierto = !!abiertos[it.key];
+                const viejo = g.dias !== null && g.dias > PEDIDO_P_DIAS_AVISO;
+                const pos = posActivos && posActivos[it.posponer.base];
+                return (
+                  <React.Fragment key={it.key}>
+                    <tr style={{ cursor: "pointer" }} onClick={() => setAbiertos(o => ({ ...o, [it.key]: !o[it.key] }))} title="Pulsa para ver las líneas del pedido">
+                      <td style={{ boxShadow: "inset 3px 0 0 #ff8c00", whiteSpace: "nowrap" }}>
+                        <span style={{ color: "var(--text-dim)", marginRight: 6 }}>{abierto ? "▼" : "▶"}</span>
+                        <span className="tag tag-orange" style={{ fontWeight: 700 }}>📦 {a.pedido}</span>
+                      </td>
+                      <td style={{ fontWeight: 700 }}>{a.cliente}</td>
+                      <td style={{ textAlign: "right" }}>{it.custodias.length}</td>
+                      <td style={{ textAlign: "right", fontWeight: 700 }}>{g.uds}</td>
+                      <td style={{ color: "var(--text-dim)" }}>{g.f0 ? fmt(g.f0) : "—"}</td>
+                      <td style={{ textAlign: "right", whiteSpace: "nowrap", fontWeight: viejo ? 700 : 400, color: viejo ? "#ff8c00" : "var(--text-dim)" }}>
+                        {g.dias === null ? "—" : `${g.dias} ${g.dias === 1 ? "día" : "días"}`}
+                        {pos && <div style={{ fontSize: fs(10), fontWeight: 400, color: "var(--text-dim)" }} title={pos.registro.nota || undefined}>⏰ aviso pospuesto hasta el {fmt(pos.hasta)}</div>}
+                      </td>
+                      {!isMobile && (
+                        <td onClick={e => e.stopPropagation()}>
+                          <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
+                            <button className="btn btn-primary btn-sm" title="Pone el albarán real en todas las líneas de este pedido" onClick={() => onAsignarAlbaran(it)}>🔖 Asignar albarán</button>
+                            {viejo && !pos && <button className="btn btn-ghost btn-sm" disabled={!revisadosOk}
+                              title="Deja de avisar de este pedido en el Diagnóstico hasta la fecha que elijas"
+                              style={!revisadosOk ? { opacity: 0.4, cursor: "not-allowed" } : undefined}
+                              onClick={() => onPosponer(cat, it)}>⏰ Posponer aviso</button>}
+                            {pos && <button className="btn btn-ghost btn-sm" title="Quita el aplazamiento: el pedido vuelve a avisar en el Diagnóstico"
+                              onClick={() => onVolverAvisar(pos.registro)}>↩ Volver a avisar</button>}
+                          </div>
+                        </td>
+                      )}
+                    </tr>
+                    {abierto && it.custodias.map(c => (
+                      <tr key={c.id} style={{ background: "var(--surface2)" }}>
+                        <td></td>
+                        <td colSpan={isMobile ? 5 : 6} style={{ fontSize: fs(12) }}>
+                          <span style={{ fontFamily: "var(--mono,monospace)", fontWeight: 700 }}>{c.referencia}</span>
+                          <span style={{ color: "var(--text-dim)" }}> · {c.producto}</span>
+                          <span className="tag tag-accent" style={{ marginLeft: 8 }}>{c.almacen}</span>
+                          <span style={{ marginLeft: 8, fontWeight: 700 }}>{c.udsTotales} uds.</span>
+                        </td>
+                      </tr>
+                    ))}
+                  </React.Fragment>
+                );
+              })}
+            </tbody>
+          </table>
+        </div>
+      )}
+    </div>
+  );
+}
+
 // ─── PESTAÑA DIAGNÓSTICO ─────────────────────────────────────────────────────
 const NIVELES_DIAG = {
   error: { label: "ERROR",   tag: "tag-red",    color: "#E20613" },
@@ -4243,6 +4362,12 @@ function TabDiagnostico({ data, diag, isMobile, onEliminarCustodia, onEliminarHu
 
 // ─── PANEL AYUDA ─────────────────────────────────────────────────────────────
 const CHANGELOG = [
+  { v:"v8.26.0", d:"Diciembre 2026", items:[
+    "Nueva pestaña 📦 Pedidos, debajo de Entregas, con todos los pedidos «P» pendientes de albarán. Una línea por pedido y cliente: nº de pedido resaltado, cliente, líneas, unidades, fecha en que se apuntó y los días que lleva esperando (en naranja a partir de 30). Al pulsar un pedido se despliegan sus líneas. Arriba, el total de pedidos y de unidades previstas. Filtros por cliente y por referencia que se suman. Junto al nombre de la pestaña sale el número de pedidos pendientes",
+    "Cada pedido tiene 🔖 Asignar albarán (solo en ordenador). Los que llevan más de 30 días tienen también ⏰ Posponer aviso, y si están pospuestos se ve hasta qué día y hay un botón ↩ Volver a avisar. En el móvil la pestaña es solo de consulta",
+    "El icono de Custodias pasa a 🗄️, porque 📦 es ahora el de Pedidos",
+    "Diagnóstico: se quita la categoría informativa «Pedidos «P» pendientes de albarán», que ahora hace la pestaña Pedidos. Se mantiene el aviso «Pedidos «P» con más de 30 días sin albarán» (REVISAR), con sus botones Asignar albarán y Posponer aviso",
+  ]},
   { v:"v8.25.0", d:"Diciembre 2026", items:[
     "Pedidos «P» (compras apuntadas con P + nº de pedido hasta que llega el albarán): ahora se ven como tales en el Panel de Control y en Custodias. El nº de pedido sale resaltado en naranja con 📦 y, en el Panel, la fila lleva una marca naranja a la izquierda. La línea es como las demás: Compradas con las unidades del pedido, Entregadas 0 y Stock 0",
     "Un pedido «P» NO cuenta como stock hasta que se le asigna el albarán real: no suma en las tarjetas del Panel (custodias activas, litros de lubricantes y químicos, baterías), ni en los totales de Custodias, Productos, Resumen por cliente ni en lo que se imprime. Tampoco se puede entregar ni prestar (no aparecen 🚚 ni ⚠️, ni sale en Nueva entrega) hasta que tenga albarán. Al asignarlo (Diagnóstico → 🔖 Asignar albarán, o ✏️ Editar) pasa solo a stock real",
@@ -4616,8 +4741,9 @@ const MANUAL_SECTIONS = [
   ]},
   { t:"Pedidos «P»", b:[
     "Si compras algo que aún no tienes en el almacén, puedes apuntarlo como stock con el nº de pedido en el campo albarán, empezando por P (ej. P31735). Así no se te olvida que está comprado.",
-    "En el Diagnóstico hay dos categorías para vigilarlos: «Pedidos P con más de 30 días sin albarán» (REVISAR) y «Pedidos P pendientes de albarán» (INFO). Cada pedido sale agrupado, con los días que lleva esperando.",
-    "Cuando llegue el material, pulsa 🔖 Asignar albarán en ese pedido (solo en ordenador): escribe el albarán que le ha dado Skrit (y la fecha del albarán si quieres cambiarla) y se pone en todas sus líneas a la vez. No cambia el stock ni las entregas.",
+    "Pestaña 📦 Pedidos (debajo de Entregas): lista todos los pedidos pendientes de albarán, de más antiguo a más reciente, con los días que llevan esperando. Pulsa un pedido para ver sus líneas. Se puede filtrar por cliente y por referencia. El número junto a la pestaña son los pedidos pendientes.",
+    "En el Diagnóstico queda el aviso «Pedidos P con más de 30 días sin albarán» (REVISAR), para que no se olviden los que se alargan.",
+    "Cuando llegue el material, pulsa 🔖 Asignar albarán en ese pedido (en la pestaña Pedidos o en el Diagnóstico, solo en ordenador): escribe el albarán que le ha dado Skrit (y la fecha del albarán si quieres cambiarla) y se pone en todas sus líneas a la vez. No cambia el stock ni las entregas.",
     "En el Panel de Control y en Custodias el pedido se ve en su línea, con el nº «P…» resaltado en naranja (📦). Mientras no tenga albarán, el stock de esa línea es 0: no suma en las tarjetas ni en los totales y no se puede entregar. Al asignar el albarán pasa a stock real.",
     "⏰ Posponer aviso (solo en ordenador): si el pedido sigue esperando y no quieres verlo cada día, elige cuánto tiempo (1 semana, 2 semanas, 1 mes, 2 meses o un día concreto, máximo un año). Sale de las listas y de los contadores y pasa a «Pospuestos» (abajo del Diagnóstico). El día elegido vuelve a avisar solo. En «Pospuestos» puedes asignar el albarán si llega antes, o ↩ Volver a avisar.",
     "No registres otra vez como custodia nueva lo que ya está apuntado como pedido: duplicarías el stock. Si lo intentas, la app te avisa.",
@@ -4716,7 +4842,7 @@ function PanelAyuda({ onClose }) {
                 <LogoAD size={60} color="var(--accent)" />
               </div>
               <div style={{textAlign:'center'}}>
-                <div className="about-version">v8.25.0</div>
+                <div className="about-version">v8.26.0</div>
                 <div className="about-line">Gestor de Stocks y Custodias</div>
                 <div className="about-line">Recambios Ibiza S.A. · AD Parts Distribución</div>
               </div>
@@ -5506,6 +5632,7 @@ function MainApp({ onLogout, userEmail }) {
   }, "No se pudo revertir la entrega. Inténtalo de nuevo.");
 
   const activasCnt = data ? data.custodias.filter(c => stockReal(c) > 0).length : 0;
+  const pedidosCnt = data ? agruparPedidosP(data.custodias).length : 0;
   const deudasCnt = data ? (data.prestamos || []).filter(p => !p.saldado).length : 0;
   // Los hallazgos de nivel aviso/info marcados como revisados salen de las listas y de los contadores
   const diagBruto = isMobile ? [] : diagnosticarDatos(data);
@@ -5538,14 +5665,15 @@ function MainApp({ onLogout, userEmail }) {
 
   const NAV_ITEMS = [
     { id: "dashboard",  label: "Panel de Control", icon: "📊" },
-    { id: "custodias",  label: "Custodias", icon: "📦" },
+    { id: "custodias",  label: "Custodias", icon: "🗄️" },
     { id: "entregas",   label: "Entregas", icon: "🚚" },
+    { id: "pedidos",    label: "Pedidos", icon: "📦", badgePed: pedidosCnt },
     { id: "productos",  label: "Productos", icon: "🧰" },
     { id: "historial",  label: "Histórico", icon: "🕐" },
     { id: "diagnostico", label: "Diagnóstico", icon: "🩺", badge: diagErrores, badgeAviso: diagAvisos },
   ];
   const tituloActual = NAV_ITEMS.find(t => t.id === tab)?.label || "";
-  const NAV_VISIBLES = isMobile ? NAV_ITEMS.filter(t => ["custodias", "entregas", "productos", "historial"].includes(t.id)) : NAV_ITEMS;
+  const NAV_VISIBLES = isMobile ? NAV_ITEMS.filter(t => ["custodias", "entregas", "pedidos", "productos", "historial"].includes(t.id)) : NAV_ITEMS;
 
   return (
     <div className="app-shell">
@@ -5563,13 +5691,14 @@ function MainApp({ onLogout, userEmail }) {
               <span className="sidebar-nav-icon">{t.icon}</span>{t.label}
               {t.badge > 0 && <span className="badge badge-warn" title={t.badge + (t.badge > 1 ? " errores" : " error")} style={{ marginLeft: "auto" }}>{t.badge}</span>}
               {t.badgeAviso > 0 && <span className="badge" title={t.badgeAviso + " por revisar"} style={{ background: NIVELES_DIAG.aviso.color, marginLeft: t.badge > 0 ? 0 : "auto" }}>{t.badgeAviso}</span>}
+              {t.badgePed > 0 && <span className="badge" title={t.badgePed + (t.badgePed > 1 ? " pedidos pendientes de albarán" : " pedido pendiente de albarán")} style={{ background: "var(--blue)", marginLeft: "auto" }}>{t.badgePed}</span>}
             </button>
           ))}
         </nav>
         <div className="sidebar-footer">
           <div className="krafted">Diseñado por <span>Yakoba Moreno</span></div>
           <div className="krafted" style={{ marginTop: 6 }}>Desarrollado en <span>Claude Code</span></div>
-          <div style={{ marginTop: 10 }}><span className="version-badge">v.8.25.0</span></div>
+          <div style={{ marginTop: 10 }}><span className="version-badge">v.8.26.0</span></div>
         </div>
       </aside>
 
@@ -5601,6 +5730,7 @@ function MainApp({ onLogout, userEmail }) {
             {t.label}
             {t.badge > 0 && <span className="badge badge-warn" title={t.badge + (t.badge > 1 ? " errores" : " error")}>{t.badge}</span>}
             {t.badgeAviso > 0 && <span className="badge" title={t.badgeAviso + " por revisar"} style={{ background: NIVELES_DIAG.aviso.color }}>{t.badgeAviso}</span>}
+            {t.badgePed > 0 && <span className="badge" title={t.badgePed + (t.badgePed > 1 ? " pedidos pendientes de albarán" : " pedido pendiente de albarán")} style={{ background: "var(--blue)" }}>{t.badgePed}</span>}
           </button>
         ))}
       </nav>
@@ -5626,6 +5756,8 @@ function MainApp({ onLogout, userEmail }) {
         )}
         {tab === "custodias" && <div className="tab-scroll"><TabCustodias data={data} /></div>}
         {tab === "entregas"  && <div className="tab-scroll"><TabEntregas data={data} /></div>}
+        {tab === "pedidos"   && <div className="tab-scroll"><TabPedidos data={data} isMobile={isMobile} posActivos={posActivos} revisadosOk={!!data.revisadosOk}
+          onAsignarAlbaran={item => !isMobile && setAlbaranTarget(item)} onPosponer={(cat, item) => !isMobile && setPosponerTarget({ cat, item })} onVolverAvisar={handleVolverAvisar} /></div>}
         {tab === "productos" && <div style={{ flex:1, overflow:"hidden", display:"flex", flexDirection:"column" }}><TabProductos data={data} soloLectura={isMobile} onBulkUpdateRef={handleBulkUpdateRef} foco={foco && foco.destino === "productos" ? foco : null} onVolverDiag={volverADiag} /></div>}
         {tab === "historial" && <div style={{ flex:1, overflow:"hidden", display:"flex", flexDirection:"column" }}><Historial data={data} onRevertirEntrega={handleRevertirEntrega} foco={foco && foco.destino === "historial" ? foco : null} onQuitarFoco={() => setFoco(null)} onVolverDiag={volverADiag} /></div>}
         {tab === "diagnostico" && <div className="tab-scroll"><TabDiagnostico data={data} diag={diag} isMobile={isMobile} onEliminarCustodia={pedirEliminar} onEliminarHuerfana={item => !isMobile && setHuerfanaTarget(item)} onReparar={item => !isMobile && setRepararTarget(item)} onRegistrarFalta={item => !isMobile && setFaltaTarget(item)} onRepararRepetida={item => !isMobile && setRepetidaTarget(item)}
