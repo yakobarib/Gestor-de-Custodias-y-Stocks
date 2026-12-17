@@ -796,6 +796,7 @@ function diagnosticarDatos(data) {
       const c = cust[e.custodiaId];
       return {
         key: "ea-" + e.id, custodias: [c], ver: { entregaIds: [e.id], contextoCustodiaIds: [c.id] },
+        corregirFecha: { entregaId: e.id, fecha: e.fecha, numEntrega: e.numEntrega, uds: e.uds },
         titulo: `Entrega #${e.numEntrega || "—"} del ${fmt(e.fecha)} (${e.uds} uds.) — la custodia se compró el ${fmt(c.fecha)}`,
         textos: [`${c.cliente} · ${c.referencia} · albarán ${c.albaran || "—"} · entrega registrada por ${e.operario || "—"} el ${fmtDateTime(e.createdAt)}`],
       };
@@ -1341,6 +1342,47 @@ function ModalEntrega({ custodia, onClose, onSave, allCustodias, entregas = [] }
         <div className="form-actions">
           <button className="btn btn-ghost" onClick={onClose}>Cancelar</button>
           <button className="btn btn-primary" onClick={handleSave}>✓ Confirmar y generar documento</button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+// ─── MODAL CORREGIR LA FECHA DE UNA ENTREGA (desde el Diagnóstico) ────────────
+// Solo cambia la fecha de la entrega: no toca las unidades ni el stock.
+function ModalCorregirFechaEntrega({ item, custodia, onSave, onClose }) {
+  const cf = item.corregirFecha;
+  const [fecha, setFecha] = useState(String(cf.fecha || "").slice(0, 10));
+  const yaEnviado = useRef(false);
+  const hoy = new Date().toISOString().split("T")[0];
+  const handleSave = () => {
+    if (yaEnviado.current) return;
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(fecha)) { alert("Indica una fecha válida"); return; }
+    if (Number(fecha.slice(0, 4)) < 2000) { alert(`El año de la fecha (${fecha.slice(0, 4)}) no es posible. Revisa el año.`); return; }
+    if (fecha > hoy) { alert("La fecha de una entrega no puede ser futura"); return; }
+    if (fecha === String(cf.fecha || "").slice(0, 10)) { onClose(); return; }
+    const av = avisoEntregaAntesDeCompra(fecha, [custodia]);
+    if (av && !confirmarAvisos([av])) return;
+    yaEnviado.current = true;
+    onSave({ entregaId: cf.entregaId, fecha });
+  };
+  return (
+    <div className="modal-overlay" onClick={e => e.target === e.currentTarget && onClose()}>
+      <div className="modal">
+        <div className="modal-title">✏️ Corregir la fecha de la entrega</div>
+        <div className="modal-sub">Solo cambia la fecha: no cambia las unidades ni el stock</div>
+        <div className="alert alert-warn" style={{ marginBottom: 20 }}>
+          Entrega <strong>#{cf.numEntrega || "—"}</strong> · {cf.uds} {cf.uds === 1 ? "ud." : "uds."}<br />
+          {custodia.cliente} · {custodia.referencia} · albarán {custodia.albaran || "—"}<br />
+          Fecha de compra de la custodia: <strong>{fmt(custodia.fecha)}</strong> · Fecha actual de la entrega: <strong>{fmt(cf.fecha)}</strong>
+        </div>
+        <div className="form-group" style={{ marginBottom: 16 }}>
+          <label>Fecha real de la entrega</label>
+          <input type="date" max={hoy} value={fecha} onChange={e => setFecha(e.target.value)} autoFocus />
+        </div>
+        <div className="form-actions">
+          <button className="btn btn-ghost" onClick={onClose}>Cancelar</button>
+          <button className="btn btn-primary" onClick={handleSave}>✓ Guardar fecha</button>
         </div>
       </div>
     </div>
@@ -3777,7 +3819,7 @@ const NIVELES_DIAG = {
 };
 const MAX_ITEMS_DIAG = 60;
 
-function TabDiagnostico({ data, diag, isMobile, onEliminarCustodia, onEliminarHuerfana, onReparar, onRegistrarFalta, onRepararRepetida, revisados, revisadosOk, onMarcarRevisado, onVolverAvisar, abiertos, setAbiertos, onIrA, scrollInicial }) {
+function TabDiagnostico({ data, diag, isMobile, onEliminarCustodia, onEliminarHuerfana, onReparar, onRegistrarFalta, onRepararRepetida, revisados, revisadosOk, onMarcarRevisado, onVolverAvisar, onCorregirFecha, abiertos, setAbiertos, onIrA, scrollInicial }) {
   const raiz = useRef(null);
   // Al volver desde otra pantalla se recupera la posición en la lista
   useEffect(() => {
@@ -3867,6 +3909,8 @@ function TabDiagnostico({ data, diag, isMobile, onEliminarCustodia, onEliminarHu
                               onClick={() => onEliminarHuerfana(item)}>🗑️ Eliminar</button>}
                             {item.irProductos && <button className="btn btn-ghost btn-sm" title="Abre Productos buscando esta referencia, para corregir su categoría"
                               onClick={() => ir("productos", item, { referencia: item.irProductos })}>🧰 Ver en Productos</button>}
+                            {item.corregirFecha && !isMobile && <button className="btn btn-primary btn-sm" title="Cambia la fecha de esta entrega. No cambia el stock"
+                              onClick={() => onCorregirFecha(item)}>✏️ Corregir fecha</button>}
                             {cat.nivel !== "error" && !isMobile && <button className="btn btn-ghost btn-sm" disabled={!revisadosOk}
                               title={revisadosOk ? "Deja de avisar de este hallazgo porque ya lo has comprobado" : "Falta crear la tabla de revisados en Supabase (ver supabase/migracion_diagnostico_revisados.sql)"}
                               style={!revisadosOk ? { opacity: 0.4, cursor: "not-allowed" } : undefined}
@@ -3959,6 +4003,8 @@ function TabDiagnostico({ data, diag, isMobile, onEliminarCustodia, onEliminarHu
                         {cat.titulo} · revisado por {registro.revisadoPor || "—"} el {fmtDateTime(registro.createdAt)}{registro.nota ? " · " + registro.nota : ""}
                       </div>
                     </div>
+                    {item.corregirFecha && !isMobile && <button className="btn btn-primary btn-sm" title="Cambia la fecha de esta entrega. No cambia el stock"
+                      onClick={() => onCorregirFecha(item)}>✏️ Corregir fecha</button>}
                     {!isMobile && <button className="btn btn-ghost btn-sm" title="Quita la marca: el hallazgo vuelve a aparecer en su lista"
                       onClick={() => onVolverAvisar(registro)}>↩ Volver a avisar</button>}
                   </div>
@@ -3974,6 +4020,9 @@ function TabDiagnostico({ data, diag, isMobile, onEliminarCustodia, onEliminarHu
 
 // ─── PANEL AYUDA ─────────────────────────────────────────────────────────────
 const CHANGELOG = [
+  { v:"v8.22.0", d:"Diciembre 2026", items:[
+    "Diagnóstico: en «Entregas con fecha anterior a la compra» hay un botón ✏️ Corregir fecha (solo en ordenador). Abre una ventana con la entrega, la fecha de compra y la fecha actual, y cambia únicamente la fecha de la entrega, sin tocar unidades ni stock. Si la nueva fecha sigue siendo anterior a la compra, avisa. El botón también está en los hallazgos ya marcados como revisados (sección «Revisados»)",
+  ]},
   { v:"v8.21.0", d:"Diciembre 2026", items:[
     "Candado en la base de datos para las unidades entregadas: la base de datos ya NO acepta unidades entregadas negativas ni mayores que las compradas, ni entregas o préstamos con 0 unidades. Requiere ejecutar supabase/migracion_candado_unidades.sql en Supabase antes de publicar esta versión",
     "Las unidades se suman dentro de la base de datos (nunca se sobrescriben con un valor calculado en la pantalla de cada PC) en Registrar entrega, Nueva entrega, Préstamo, Saldar deuda, Editar y Eliminar entrega, Revertir y las reparaciones del Diagnóstico. Si dos personas entregan a la vez, no se pierde ninguna suma, y si ya no quedan unidades suficientes la segunda recibe un aviso claro en vez de dejar un descuadre",
@@ -4339,7 +4388,7 @@ const MANUAL_SECTIONS = [
     "Eliminar un duplicado (solo en ordenador): en cada grupo de duplicadas, botón 🗑️ Eliminar en la línea sobrante, con confirmación. Si esa custodia ya tiene entregas o préstamos, el botón queda desactivado para no perder historial.",
     "Cada categoría se despliega o se pliega pulsando su título; si hay más de 60 hallazgos se muestran los primeros.",
     "✓ Marcar como revisado (solo en ordenador): en los hallazgos REVISAR e INFO, para dejar de verlos cuando ya los has comprobado y son correctos. Puedes escribir por qué. Se guarda para todos los usuarios y no se pierde al cambiar de ordenador. Los revisados están abajo, en 'Revisados', y con ↩ Volver a avisar vuelven a la lista. Si los datos de un hallazgo cambian, vuelve a avisar solo. Los errores (rojo) no se pueden marcar: hay que corregirlos.",
-    "Entregas con fecha anterior a la compra: una entrega no puede ser anterior a la compra de su custodia. Al grabar una entrega así, la app avisa y hay que confirmar. Las que ya existen salen en esta categoría para corregirlas o marcarlas como revisadas.",
+    "Entregas con fecha anterior a la compra: una entrega no puede ser anterior a la compra de su custodia. Al grabar una entrega así, la app avisa y hay que confirmar. Las que ya existen salen en esta categoría: con ✏️ Corregir fecha (solo en ordenador) cambias la fecha de la entrega sin tocar el stock, o las marcas como revisadas. El botón también está en la sección «Revisados».",
     "Posibles entregas repetidas: si es un duplicado, 🔧 Reparar (solo en ordenador) elimina la entrega más reciente del grupo. Te muestra cuál se elimina y cuál se conserva y el antes y el después de las unidades; esas unidades vuelven a la custodia como pendientes. Si es legítimo (dos entregas iguales de verdad), no pulses nada. Sale desactivado si la custodia además tiene las entregadas descuadradas.",
     "Entregadas que no cuadran: si el contador marca MÁS unidades que las entregas registradas y esas unidades sí se entregaron, usa ➕ Registrar entrega que falta (solo en ordenador): indica la fecha real, el operario y el albarán de salida, y crea esa entrega sin cambiar el stock. Si en cambio el contador es el que está mal, usa 🔧 Reparar.",
     "Entregadas que no cuadran: botón 🔧 Reparar (solo en ordenador). Muestra el antes y el después y pide confirmación; deja las entregadas igual a la suma de sus entregas y préstamos sin saldar. Sale desactivado, con el motivo, si no hay entregas ni préstamos que lo respalden (datos antiguos de Excel) o si la suma supera las unidades de la custodia.",
@@ -4418,7 +4467,7 @@ function PanelAyuda({ onClose }) {
                 <LogoAD size={60} color="var(--accent)" />
               </div>
               <div style={{textAlign:'center'}}>
-                <div className="about-version">v8.21.0</div>
+                <div className="about-version">v8.22.0</div>
                 <div className="about-line">Gestor de Stocks y Custodias</div>
                 <div className="about-line">Recambios Ibiza S.A. · AD Parts Distribución</div>
               </div>
@@ -4800,6 +4849,7 @@ function MainApp({ onLogout, userEmail }) {
   const [editEntregaTarget, setEditEntregaTarget] = useState(null);
   const [deleteTarget, setDeleteTarget] = useState(null);
   const [bloqueoTarget, setBloqueoTarget] = useState(null);     // custodia que no se puede eliminar (y por qué)
+  const [fechaTarget, setFechaTarget] = useState(null);         // hallazgo «entrega anterior a la compra» cuya fecha se corrige
   const [revisarTarget, setRevisarTarget] = useState(null);     // {cat, item} que se va a marcar como revisado
   const [repetidaTarget, setRepetidaTarget] = useState(null);   // hallazgo "entregas repetidas" cuya más reciente se elimina
   const [faltaTarget, setFaltaTarget] = useState(null);       // hallazgo al que se le registra la entrega que falta
@@ -5009,6 +5059,18 @@ function MainApp({ onLogout, userEmail }) {
   }, "No se pudo reparar. Inténtalo de nuevo.");
 
   // Marcar un hallazgo del Diagnóstico como revisado (se guarda para todos los usuarios) y volver a avisar
+  // Corrige solo la fecha de una entrega (una única columna; no toca unidades ni stock)
+  const handleCorregirFechaEntrega = ({ entregaId, fecha }) => {
+    if (savingRef.current) return;
+    return persistGuard(async () => {
+      setFechaTarget(null);
+      const [row] = await dbUpdate('entregas', entregaId, toRow({ fecha }, ENTREGA_FIELDS));
+      if (!row) { alert("Esa entrega ya no existe (alguien la ha eliminado). No se ha cambiado nada."); pollRemote(setData); return; }
+      const saved = fromRow(row, ENTREGA_FIELDS);
+      setData(d => ({ ...d, entregas: d.entregas.map(e => e.id === saved.id ? saved : e) }));
+    }, "No se pudo corregir la fecha. Inténtalo de nuevo.");
+  };
+
   const handleMarcarRevisado = ({ firma, categoria, titulo, nota }) => {
     if (savingRef.current) return;
     return persistGuard(async () => {
@@ -5192,7 +5254,7 @@ function MainApp({ onLogout, userEmail }) {
         <div className="sidebar-footer">
           <div className="krafted">Diseñado por <span>Yakoba Moreno</span></div>
           <div className="krafted" style={{ marginTop: 6 }}>Desarrollado en <span>Claude Code</span></div>
-          <div style={{ marginTop: 10 }}><span className="version-badge">v.8.21.0</span></div>
+          <div style={{ marginTop: 10 }}><span className="version-badge">v.8.22.0</span></div>
         </div>
       </aside>
 
@@ -5252,7 +5314,7 @@ function MainApp({ onLogout, userEmail }) {
         {tab === "productos" && <div style={{ flex:1, overflow:"hidden", display:"flex", flexDirection:"column" }}><TabProductos data={data} soloLectura={isMobile} onBulkUpdateRef={handleBulkUpdateRef} foco={foco && foco.destino === "productos" ? foco : null} onVolverDiag={volverADiag} /></div>}
         {tab === "historial" && <div style={{ flex:1, overflow:"hidden", display:"flex", flexDirection:"column" }}><Historial data={data} onRevertirEntrega={handleRevertirEntrega} foco={foco && foco.destino === "historial" ? foco : null} onQuitarFoco={() => setFoco(null)} onVolverDiag={volverADiag} /></div>}
         {tab === "diagnostico" && <div className="tab-scroll"><TabDiagnostico data={data} diag={diag} isMobile={isMobile} onEliminarCustodia={pedirEliminar} onEliminarHuerfana={item => !isMobile && setHuerfanaTarget(item)} onReparar={item => !isMobile && setRepararTarget(item)} onRegistrarFalta={item => !isMobile && setFaltaTarget(item)} onRepararRepetida={item => !isMobile && setRepetidaTarget(item)}
-          revisados={diagRevisados} revisadosOk={!!data.revisadosOk} onMarcarRevisado={(cat, item) => !isMobile && setRevisarTarget({ cat, item })} onVolverAvisar={handleVolverAvisar}
+          revisados={diagRevisados} revisadosOk={!!data.revisadosOk} onMarcarRevisado={(cat, item) => !isMobile && setRevisarTarget({ cat, item })} onVolverAvisar={handleVolverAvisar} onCorregirFecha={item => !isMobile && setFechaTarget(item)}
           abiertos={diagAbiertos} setAbiertos={setDiagAbiertos} onIrA={irADesdeDiag} scrollInicial={diagScroll.current} /></div>}
         </div>{/* end main-inner */}
       </main>
@@ -5319,6 +5381,10 @@ function MainApp({ onLogout, userEmail }) {
             onClose={() => setRepararTarget(null)}
           />
         );
+      })()}
+      {fechaTarget && (() => {
+        const c = data.custodias.find(x => x.id === fechaTarget.custodias[0].id) || fechaTarget.custodias[0];
+        return <ModalCorregirFechaEntrega item={fechaTarget} custodia={c} onSave={handleCorregirFechaEntrega} onClose={() => setFechaTarget(null)} />;
       })()}
       {revisarTarget && (
         <ModalMarcarRevisado categoria={revisarTarget.cat} item={revisarTarget.item}
