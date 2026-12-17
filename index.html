@@ -112,6 +112,9 @@
   .tag-blue { background: rgba(0,45,90,0.1); color: var(--blue2); }
   .tag-red { background: rgba(226,6,19,0.12); color: #E20613; }
   .tag-orange { background: rgba(255,140,0,0.12); color: #ff8c00; }
+  /* Qué haría el botón Reparar: amarillo intenso para que destaque (en tema claro, ámbar oscuro para que se lea) */
+  .diag-destacado { color: #FFD400; font-weight: 700; }
+  [data-theme="light"] .diag-destacado { color: #9a6b00; }
   .btn { display: inline-flex; align-items: center; gap: 6px; padding: 9px 16px; border-radius: 8px; border: none; cursor: pointer; font-family: 'Syne', sans-serif; font-size: calc(13px * var(--fs, 1)); font-weight: 600; transition: all 0.15s; }
   .btn-primary { background: var(--accent); color: #fff; }
   .btn-primary:hover { filter: brightness(1.1); }
@@ -629,7 +632,8 @@ function diagnosticarDatos(data) {
       return {
         key: "des-" + c.id, custodias: [c], ver: { custodiaIds: [c.id] }, reparar: plan,
         titulo: `Marca ${c.udsEntregadas} uds. entregadas, pero entregas (${plan.ent}) + préstamos sin saldar (${plan.pre}) suman ${plan.esperado}`,
-        textos: [plan.bloqueo ? "🔧 No se puede reparar sola: " + plan.bloqueo : `🔧 Reparar dejaría ${plan.esperado} entregadas y ${plan.total - plan.esperado} pendientes (ahora: ${plan.actual} y ${plan.total - plan.actual}).`],
+        textos: plan.bloqueo ? ["🔧 No se puede reparar sola: " + plan.bloqueo] : [],
+        destacado: plan.bloqueo ? null : `🔧 Reparar dejaría ${plan.esperado} entregadas y ${plan.total - plan.esperado} pendientes (ahora: ${plan.actual} y ${plan.total - plan.actual}).`,
       };
     }));
 
@@ -3179,14 +3183,24 @@ function TabEntregas({ data }) {
   // Enriquecer entregas con datos de custodia
   const entregasRicas = data.entregas.map(e => {
     const c = data.custodias.find(x => x.id === e.custodiaId) || {};
-    return { ...e, cliente: c.cliente, referencia: c.referencia, producto: c.producto, almacen: c.almacen };
+    return { ...e, cliente: c.cliente, referencia: c.referencia, producto: c.producto, almacen: c.almacen, albaranCustodia: c.albaran };
   });
 
-  const clientes = [...new Set(entregasRicas.map(e => e.cliente).filter(Boolean))].sort();
-  const referencias = [...new Set(entregasRicas.map(e => e.referencia).filter(Boolean))].sort();
+  // Los dos filtros se suman: al elegir uno, el otro solo ofrece lo que tiene entregas con el primero
+  const unicos = (filas, campo) => [...new Set(filas.map(e => e[campo]).filter(Boolean))].sort();
+  const clientes = unicos(filterRef ? entregasRicas.filter(e => e.referencia === filterRef) : entregasRicas, "cliente");
+  const referencias = unicos(filterCliente ? entregasRicas.filter(e => e.cliente === filterCliente) : entregasRicas, "referencia");
+  const cambiarCliente = v => {
+    setFilterCliente(v);
+    if (v && filterRef && !entregasRicas.some(e => e.cliente === v && e.referencia === filterRef)) setFilterRef("");
+  };
+  const cambiarRef = v => {
+    setFilterRef(v);
+    if (v && filterCliente && !entregasRicas.some(e => e.referencia === v && e.cliente === filterCliente)) setFilterCliente("");
+  };
 
   // Agrupar para vista por cliente
-  const gruposCliente = filterCliente
+  const gruposCliente = filterCliente && !filterRef
     ? agruparEntregas(data.entregas.filter(e => {
         const c = data.custodias.find(x => x.id === e.custodiaId);
         return c?.cliente === filterCliente;
@@ -3196,7 +3210,7 @@ function TabEntregas({ data }) {
   const porCliente = gruposCliente;
 
   const porRef = filterRef
-    ? [...entregasRicas].filter(e => e.referencia === filterRef)
+    ? [...entregasRicas].filter(e => e.referencia === filterRef && (!filterCliente || e.cliente === filterCliente))
         .sort((a, b) => (b.fecha || "").localeCompare(a.fecha || ""))
     : [];
 
@@ -3208,7 +3222,7 @@ function TabEntregas({ data }) {
     <div className="table-wrap">
       <table>
         <thead><tr>
-          <th>Nº Entrega</th><th>Fecha</th><th>Referencia</th><th>Producto</th>
+          <th>Nº Entrega</th><th>Fecha</th><th>Cliente</th><th>Albarán custodia</th><th>Referencia</th><th>Producto</th>
           <th>Almacén</th><th style={{textAlign:"right"}}>Uds.</th>
           <th>Operario</th><th>Alb. Skrit</th>
         </tr></thead>
@@ -3217,6 +3231,8 @@ function TabEntregas({ data }) {
             <tr key={e.id}>
               <td style={{fontFamily:"var(--mono,monospace)",fontWeight:700,color:"var(--accent)"}}>{e.numEntrega || "—"}</td>
               <td style={{color:"var(--text-dim)"}}>{fmt(e.fecha)}</td>
+              <td style={{fontWeight:700,whiteSpace:"nowrap"}}>{e.cliente || "—"}</td>
+              <td style={{fontFamily:"var(--mono,monospace)",color:"var(--text-dim)"}}>{e.albaranCustodia || "—"}</td>
               <td style={{fontFamily:"var(--mono,monospace)",fontWeight:700,color:"var(--text)"}}>{e.referencia}</td>
               <td style={{maxWidth:200,overflow:"hidden",textOverflow:"ellipsis",whiteSpace:"nowrap"}}>{e.producto}</td>
               <td><span className="tag tag-accent">{e.almacen}</span></td>
@@ -3226,7 +3242,7 @@ function TabEntregas({ data }) {
             </tr>
           ))}
           <tr style={{borderTop:"2px solid var(--border)"}}>
-            <td colSpan="5" style={{fontFamily:"var(--mono,monospace)",fontSize: fs(11),fontWeight:700,textAlign:"right"}}>TOTAL</td>
+            <td colSpan="7" style={{fontFamily:"var(--mono,monospace)",fontSize: fs(11),fontWeight:700,textAlign:"right"}}>TOTAL</td>
             <td style={{textAlign:"right",fontWeight:700,color:"var(--accent)",fontFamily:"var(--mono,monospace)"}}>{total}</td>
             <td colSpan="2"></td>
           </tr>
@@ -3289,17 +3305,17 @@ function TabEntregas({ data }) {
       <div className="section-header">
         <div>
           <div className="section-title">Entregas realizadas</div>
-          <div className="section-sub">Consulta por cliente o por referencia de producto</div>
+          <div className="section-sub">Consulta por cliente, por referencia de producto o por las dos a la vez</div>
         </div>
       </div>
       <div className="search-bar" style={{ marginBottom: 20 }}>
         <select className="filter-select" style={{ flex: 1 }} value={filterCliente}
-          onChange={e => { setFilterCliente(e.target.value); setFilterRef(""); }}>
+          onChange={e => cambiarCliente(e.target.value)}>
           <option value="">— Filtrar por Cliente —</option>
           {clientes.map(c => <option key={c} value={c}>{c}</option>)}
         </select>
         <select className="filter-select" style={{ flex: 1 }} value={filterRef}
-          onChange={e => { setFilterRef(e.target.value); setFilterCliente(""); }}>
+          onChange={e => cambiarRef(e.target.value)}>
           <option value="">— Filtrar por Referencia —</option>
           {referencias.map(r => <option key={r} value={r}>{r}</option>)}
         </select>
@@ -3309,11 +3325,11 @@ function TabEntregas({ data }) {
         <div className="empty">
           <div className="empty-icon">🚚</div>
           <div className="empty-title">Selecciona un cliente o una referencia</div>
-          <div className="empty-sub">Consulta el historial de entregas por cliente o por producto</div>
+          <div className="empty-sub">Puedes elegir uno de los dos o los dos a la vez para ver las entregas de un cliente en una referencia</div>
         </div>
       )}
 
-      {filterCliente && (
+      {filterCliente && !filterRef && (
         <div>
           <div style={{ display:"flex", justifyContent:"space-between", alignItems:"center", marginBottom:12 }}>
             <div>
@@ -3332,13 +3348,13 @@ function TabEntregas({ data }) {
         <div>
           <div style={{ display:"flex", justifyContent:"space-between", alignItems:"center", marginBottom:12 }}>
             <div>
-              <div className="section-title" style={{ fontSize: fs(14) }}>Ref: {filterRef}</div>
+              <div className="section-title" style={{ fontSize: fs(14) }}>{filterCliente ? filterCliente + " · " : ""}Ref: {filterRef}</div>
               <div className="section-sub">
                 {porRef[0]?.producto} · {porRef.length} entregas · <strong style={{color:"var(--accent)"}}>{totalRef} uds. entregadas en total</strong>
               </div>
             </div>
             <div style={{ display:"flex", gap:8 }}>
-              <button className="btn btn-primary" onClick={() => printEntregasDoc(`Entregas — Ref. ${filterRef}`, porRef)}>🖨️ Imprimir</button>
+              <button className="btn btn-primary" onClick={() => printEntregasDoc(filterCliente ? `Entregas — ${filterCliente} — Ref. ${filterRef}` : `Entregas — Ref. ${filterRef}`, porRef)}>🖨️ Imprimir</button>
             </div>
           </div>
           <EntregaTable filas={porRef} total={totalRef} />
@@ -3500,6 +3516,9 @@ function TabDiagnostico({ data, diag, isMobile, onEliminarCustodia, onEliminarHu
                               onClick={() => ir("productos", item, { referencia: item.irProductos })}>🧰 Ver en Productos</button>}
                           </div>
                         </div>
+                        {item.destacado && (
+                          <div className="diag-destacado" style={{ fontFamily: "var(--mono,monospace)", fontSize: fs(11), marginTop: 4 }}>{item.destacado}</div>
+                        )}
                         {(item.textos || []).map((t, i) => (
                           <div key={i} style={{ fontFamily: "var(--mono,monospace)", fontSize: fs(11), color: "var(--text-dim)", marginTop: 4 }}>{t}</div>
                         ))}
@@ -3565,6 +3584,11 @@ function TabDiagnostico({ data, diag, isMobile, onEliminarCustodia, onEliminarHu
 
 // ─── PANEL AYUDA ─────────────────────────────────────────────────────────────
 const CHANGELOG = [
+  { v:"v8.15.0", d:"Diciembre 2026", items:[
+    "Entregas: los filtros de cliente y de referencia ahora se suman. Eligiendo un cliente y una referencia salen las entregas de ese cliente en esa referencia, con el total y el botón Imprimir. Cada desplegable solo ofrece lo que tiene entregas con el otro filtro elegido",
+    "Entregas: la lista por referencia tiene dos columnas nuevas, Cliente y Albarán custodia (el albarán de la custodia de la que salió la entrega), para saber a quién y de qué custodia es cada entrega",
+    "Diagnóstico: en 'Entregadas que no cuadran', la frase que explica lo que haría 🔧 Reparar (entregadas y pendientes, antes y después) sale ahora en amarillo intenso y en negrita para que destaque",
+  ]},
   { v:"v8.14.1", d:"Diciembre 2026", items:[
     "Fix: el ajuste ⚙️ Configuración → Tamaño de letra no tenía ningún efecto (ni en móvil ni en ordenador) porque los textos de la app tienen tamaños fijos en píxeles. Ahora escala de verdad todos los textos: Pequeño (90 %), Normal (100 %), Grande (112 %) y Extra (125 %)",
     "Con Normal, la app se ve exactamente igual que antes. Se recuerda la elección en cada dispositivo. Los documentos que se imprimen no cambian",
@@ -3955,7 +3979,7 @@ function PanelAyuda({ onClose }) {
                 <LogoAD size={60} color="var(--accent)" />
               </div>
               <div style={{textAlign:'center'}}>
-                <div className="about-version">v8.14.1</div>
+                <div className="about-version">v8.15.0</div>
                 <div className="about-line">Gestor de Stocks y Custodias</div>
                 <div className="about-line">Recambios Ibiza S.A. · AD Parts Distribución</div>
               </div>
@@ -4669,7 +4693,7 @@ function MainApp({ onLogout, userEmail }) {
         <div className="sidebar-footer">
           <div className="krafted">Diseñado por <span>Yakoba Moreno</span></div>
           <div className="krafted" style={{ marginTop: 6 }}>Desarrollado en <span>Claude Code</span></div>
-          <div style={{ marginTop: 10 }}><span className="version-badge">v.8.14.1</span></div>
+          <div style={{ marginTop: 10 }}><span className="version-badge">v.8.15.0</span></div>
         </div>
       </aside>
 
