@@ -592,9 +592,74 @@ function entregaAntesDeCompra(fechaEntrega, custodia) {
 function avisoEntregaAntesDeCompra(fechaEntrega, custodias) {
   const malas = (custodias || []).filter(c => entregaAntesDeCompra(fechaEntrega, c));
   if (!malas.length) return "";
-  return `⚠️ La fecha de entrega (${fmt(fechaEntrega)}) es anterior a la fecha de compra de ${malas.length === 1 ? "la custodia" : "estas custodias"}:\n` +
-    malas.map(c => `· ${c.referencia} (albarán ${c.albaran || "—"}): comprada el ${fmt(c.fecha)}`).join("\n") +
-    "\n\nUna entrega no puede ser anterior a la compra. Revisa el año de la fecha.\n\n¿Quieres registrarla así de todas formas?";
+  return `La fecha de entrega (${fmt(fechaEntrega)}) es anterior a la fecha de compra de ${malas.length === 1 ? "la custodia" : "estas custodias"}:\n` +
+    malas.map(c => `${c.referencia} (albarán ${c.albaran || "—"}): comprada el ${fmt(c.fecha)}`).join("\n") +
+    "\nUna entrega no puede ser anterior a la compra: revisa el año de la fecha.";
+}
+
+// Un solo cuadro de confirmación con todos los avisos (true = el usuario quiere continuar)
+function confirmarAvisos(avisos) {
+  if (!avisos || avisos.length === 0) return true;
+  return window.confirm("⚠️ Revisa antes de continuar:\n\n" + avisos.map(a => "• " + String(a).replace(/\n/g, "\n   ")).join("\n\n") + "\n\n¿Continuar de todas formas?");
+}
+
+// Entregas que ya existen iguales (misma custodia, día, unidades y albarán de salida): posible doble registro
+function avisoEntregasRepetidas(nuevas, existentes, custodias) {
+  const cust = Object.fromEntries((custodias || []).map(c => [c.id, c]));
+  const lineas = [];
+  (nuevas || []).forEach(n => {
+    const k = claveEntregaRepetida(n);
+    const rep = (existentes || []).filter(e => !e.anulada && claveEntregaRepetida(e) === k);
+    if (!rep.length) return;
+    const c = cust[n.custodiaId] || {};
+    lineas.push(`${c.referencia || "—"}, ${n.uds} uds. el ${fmt(n.fecha)}: ya hay ${rep.length === 1 ? "una entrega igual" : rep.length + " entregas iguales"} (${rep.map(e => `#${e.numEntrega || "—"} de ${e.operario || "—"}, registrada ${fmtDateTime(e.createdAt)}`).join("; ")})`);
+  });
+  if (!lineas.length) return "";
+  return "Parece que esta entrega ya está registrada (misma custodia, mismo día, mismas unidades y mismo albarán de salida):\n" + lineas.join("\n") + "\nSi es una entrega distinta, continúa; si no, cancela para no duplicarla.";
+}
+
+// ─── VALIDACIONES AL GRABAR UNA CUSTODIA ─────────────────────────────────────
+// bloqueo = no se puede guardar así; avisos = se pide confirmación antes de guardar.
+const FORMATO_ALBARAN = /^(\d{6}|P\d{4,6})$/;   // 6 cifras, o P + nº de pedido
+function difiereUnDigito(a, b) {
+  if (a.length !== b.length) return false;
+  let d = 0;
+  for (let i = 0; i < a.length; i++) if (a[i] !== b[i] && ++d > 1) return false;
+  return d === 1;
+}
+function validarAlbaran(albaran, cliente, fecha, existentes) {
+  const res = { bloqueo: "", avisos: [] };
+  const a = String(albaran || "").toUpperCase().replace(/\s+/g, "");
+  if (!a) {
+    res.avisos.push("No has indicado el nº de albarán. Si es un pedido que aún no ha llegado, pon P + el nº de pedido (ej. P31735).");
+    return res;
+  }
+  if (/^0+$/.test(a)) { res.bloqueo = `El albarán «${albaran}» no es válido. Si no hay albarán, déjalo en blanco; si es un pedido que aún no ha llegado, pon P + el nº de pedido.`; return res; }
+  if (/^\d{1,2}[\/.\-]\d{1,2}([\/.\-]\d{2,4})?$/.test(a)) { res.bloqueo = `«${albaran}» parece una fecha, no un nº de albarán.`; return res; }
+  if (!FORMATO_ALBARAN.test(a)) res.avisos.push(`El albarán «${albaran}» no tiene el formato habitual (6 cifras, o P + cifras para un pedido).`);
+  const cli = String(cliente || "").trim().toUpperCase(), clave = claveAlbaran(a);
+  const otros = (existentes || []).filter(c => clave && claveAlbaran(c.albaran) === clave && String(c.cliente || "").trim().toUpperCase() !== cli);
+  if (otros.length) res.avisos.push(`El albarán ${a} ya está registrado para ${[...new Set(otros.map(c => c.cliente))].join(" y ")}. Un albarán es de un solo cliente: puede que el albarán o el cliente estén mal.`);
+  if (/^\d{6}$/.test(a)) {
+    const dia = String(fecha || "").slice(0, 10);
+    const parecidos = [...new Set((existentes || [])
+      .filter(c => String(c.cliente || "").trim().toUpperCase() === cli && String(c.fecha || "").slice(0, 10) === dia)
+      .map(c => String(c.albaran || "").trim())
+      .filter(b => /^\d{6}$/.test(b) && b !== a && difiereUnDigito(a, b) && Math.abs(Number(a) - Number(b)) >= 10))];
+    if (parecidos.length) res.avisos.push(`El albarán ${a} se parece a ${parecidos.join(", ")}, que este cliente ya tiene con la misma fecha. ¿Es una errata de un dígito?`);
+  }
+  return res;
+}
+function validarFechaCompra(fecha) {
+  const res = { bloqueo: "", aviso: "" };
+  const f = String(fecha || "");
+  if (!f) return res;
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(f)) { res.bloqueo = "La fecha de compra no es válida."; return res; }
+  if (Number(f.slice(0, 4)) < 2000) { res.bloqueo = `El año de la fecha de compra (${f.slice(0, 4)}) no es posible. Revisa el año.`; return res; }
+  const ahora = Date.now();
+  if (f > new Date(ahora + 2 * 86400000).toISOString().slice(0, 10)) { res.bloqueo = `La fecha de compra (${fmt(f)}) está en el futuro.`; return res; }
+  if (f < new Date(ahora - 365 * 86400000).toISOString().slice(0, 10)) res.aviso = `La fecha de compra (${fmt(f)}) es de hace más de un año. ¿Es correcta?`;
+  return res;
 }
 
 // Revisa todos los datos y devuelve una lista de categorías con sus hallazgos.
@@ -1008,6 +1073,10 @@ function ModalNuevaCustodia({ onClose, onSave, clientes, custodias = [] }) {
         alert(`Producto ${l.n}: elige la Categoría (Lubricante, Químico, Batería u Otros)`); return;
       }
     }
+    const vFecha = validarFechaCompra(form.fecha);
+    if (vFecha.bloqueo) { alert("⚠️ " + vFecha.bloqueo); return; }
+    const vAlb0 = validarAlbaran(form.albaran, form.cliente, form.fecha, []);
+    if (vAlb0.bloqueo) { alert("⚠️ " + vAlb0.bloqueo); return; }
     const nuevas = rellenas.map(l => ({
       ...form,
       referencia: l.referencia, producto: l.producto, categoria: l.categoria, almacen: l.almacen,
@@ -1020,6 +1089,9 @@ function ModalNuevaCustodia({ onClose, onSave, clientes, custodias = [] }) {
     try {
       let existentes = custodias;
       try { existentes = (await dbSelect("custodias")).map(r => fromRow(r, CUSTODIA_FIELDS)); } catch (e) { console.error(e); }
+      // Avisos sobre el albarán (con los datos más recientes de la base de datos) y la fecha
+      const avisosForm = [...validarAlbaran(form.albaran, form.cliente, form.fecha, existentes).avisos, ...(vFecha.aviso ? [vFecha.aviso] : [])];
+      if (avisosForm.length && !confirmarAvisos(avisosForm)) { marcarGuardando(false); return; }
       dups = detectarDuplicadasNuevas(nuevas, existentes);
     } catch (e) { console.error(e); }
     if (dups.length) {
@@ -1189,18 +1261,24 @@ function ModalNuevaCustodia({ onClose, onSave, clientes, custodias = [] }) {
 }
 
 // ─── MODAL REGISTRAR ENTREGA ──────────────────────────────────────────────────
-function ModalEntrega({ custodia, onClose, onSave, allCustodias }) {
+function ModalEntrega({ custodia, onClose, onSave, allCustodias, entregas = [] }) {
   const pendientes = custodia.udsTotales - custodia.udsEntregadas;
   const [form, setForm] = useState({ uds: "", albaran: "", operario: "", notas: "", fecha: new Date().toISOString().split("T")[0] });
   const set = (k, v) => setForm(f => ({ ...f, [k]: typeof v === "string" ? v.toUpperCase() : v }));
+  const bloqueo = useRef(false);   // candado contra doble clic
 
   const handleSave = () => {
+    if (bloqueo.current) return;
     const uds = Number(form.uds);
     if (!uds || uds <= 0) { alert("Introduce las unidades a entregar"); return; }
     if (uds > pendientes) { alert(`Solo quedan ${pendientes} unidades disponibles`); return; }
     if (!form.operario.trim()) { alert("⚠️ Obligatorio rellenar quién hace la entrega"); return; }
-    const avFecha = avisoEntregaAntesDeCompra(form.fecha, [custodia]);
-    if (avFecha && !window.confirm(avFecha)) return;
+    const avisos = [
+      avisoEntregaAntesDeCompra(form.fecha, [custodia]),
+      avisoEntregasRepetidas([{ custodiaId: custodia.id, fecha: form.fecha, uds, albaran: form.albaran }], entregas, [custodia]),
+    ].filter(Boolean);
+    if (!confirmarAvisos(avisos)) return;
+    bloqueo.current = true; setTimeout(() => { bloqueo.current = false; }, 3000);
     const entregaData = { ...form, uds, id: uid(), custodiaId: custodia.id };
     onSave(entregaData);
     printDeliveryDoc(custodia, entregaData, allCustodias);
@@ -1297,7 +1375,7 @@ function ModalRegistrarFalta({ custodia, uds, onSave, onClose }) {
     if (form.fecha > hoy) { alert("La fecha de la entrega no puede ser futura"); return; }
     if (!form.operario.trim()) { alert("⚠️ Obligatorio rellenar quién hizo la entrega"); return; }
     const avFecha = avisoEntregaAntesDeCompra(form.fecha, [custodia]);
-    if (avFecha && !window.confirm(avFecha)) return;
+    if (avFecha && !confirmarAvisos([avFecha])) return;
     yaEnviado.current = true;
     setEnviando(true);
     onSave(form);
@@ -1348,11 +1426,14 @@ function ModalPrestamo({ custodia, onClose, onSave }) {
   const [form, setForm] = useState({ uds: "", clienteDeutor: "", motivo: "", fecha: new Date().toISOString().split("T")[0] });
   const set = (k, v) => setForm(f => ({ ...f, [k]: typeof v === "string" ? v.toUpperCase() : v }));
 
+  const bloqueo = useRef(false);   // candado contra doble clic
   const handleSave = () => {
+    if (bloqueo.current) return;
     const uds = Number(form.uds);
     if (!uds || uds <= 0) { alert("Introduce las unidades a tomar prestadas"); return; }
     if (uds > disponibles) { alert(`Solo hay ${disponibles} unidades disponibles`); return; }
     if (!form.clienteDeutor) { alert("Indica a quién se destinan las unidades"); return; }
+    bloqueo.current = true; setTimeout(() => { bloqueo.current = false; }, 3000);
     onSave({ ...form, uds, id: uid(), custodiaId: custodia.id, saldado: false });
   };
 
@@ -1483,6 +1564,7 @@ function ModalNuevaEntrega({ data, onClose, onSave }) {
   const [operario, setOperario] = useState("");
   const [albaranSalida, setAlbaranSalida] = useState("");
   const [fecha, setFecha] = useState(new Date().toISOString().split("T")[0]);
+  const bloqueo = useRef(false);   // candado contra doble clic
 
   // Clientes con stock activo
   const clientesActivos = [...new Set(
@@ -1507,10 +1589,15 @@ function ModalNuevaEntrega({ data, onClose, onSave }) {
   const totalUds = lineasValidas.reduce((s, c) => s + Number(cantidades[c.id]), 0);
 
   const handleConfirm = () => {
+    if (bloqueo.current) return;
     if (lineasValidas.length === 0) { alert("Introduce al menos una cantidad válida"); return; }
     if (!operario.trim()) { alert("⚠️ Obligatorio rellenar quién hace la entrega"); return; }
-    const avFecha = avisoEntregaAntesDeCompra(fecha, lineasValidas);
-    if (avFecha && !window.confirm(avFecha)) return;
+    const avisos = [
+      avisoEntregaAntesDeCompra(fecha, lineasValidas),
+      avisoEntregasRepetidas(lineasValidas.map(c => ({ custodiaId: c.id, fecha, uds: Number(cantidades[c.id]), albaran: albaranSalida })), data.entregas, data.custodias),
+    ].filter(Boolean);
+    if (!confirmarAvisos(avisos)) return;
+    bloqueo.current = true; setTimeout(() => { bloqueo.current = false; }, 3000);
     const entregas = lineasValidas.map(c => ({
       id: uid(), custodiaId: c.id,
       fecha, uds: Number(cantidades[c.id]),
@@ -1744,7 +1831,7 @@ function ModalNoSePuede({ titulo, mensaje, detalles, onClose }) {
 }
 
 // ─── MODAL EDITAR CUSTODIA ────────────────────────────────────────────────────
-function ModalEditarCustodia({ custodia, onClose, onSave, clientes }) {
+function ModalEditarCustodia({ custodia, onClose, onSave, clientes, custodias = [] }) {
   const [form, setForm] = useState({ ...custodia });
   const [confirmando, setConfirmando] = useState(false);
   const set = (k, v) => setForm(f => ({ ...f, [k]: typeof v === "string" ? v.toUpperCase() : v }));
@@ -1756,6 +1843,20 @@ function ModalEditarCustodia({ custodia, onClose, onSave, clientes }) {
     if (Number(form.udsEntregadas) > Number(form.udsTotales)) {
       alert("Las unidades entregadas no pueden superar las totales"); return;
     }
+    // Solo se validan los datos que se han cambiado, para no molestar con datos antiguos que ya estaban así
+    const avisos = [];
+    const cambia = k => String(form[k] || "").trim() !== String(custodia[k] || "").trim();
+    if (cambia("fecha")) {
+      const vf = validarFechaCompra(form.fecha);
+      if (vf.bloqueo) { alert("⚠️ " + vf.bloqueo); return; }
+      if (vf.aviso) avisos.push(vf.aviso);
+    }
+    if (cambia("albaran") || cambia("cliente")) {
+      const va = validarAlbaran(form.albaran, form.cliente, form.fecha, custodias.filter(c => c.id !== custodia.id));
+      if (va.bloqueo) { alert("⚠️ " + va.bloqueo); return; }
+      avisos.push(...va.avisos);
+    }
+    if (!confirmarAvisos(avisos)) return;
     setConfirmando(true);
   };
 
@@ -1848,7 +1949,7 @@ function ModalEditarEntrega({ entrega, custodia, onClose, onSave }) {
     if (!form.operario?.trim()) { alert("⚠️ Obligatorio rellenar quién hizo la entrega"); return; }
     if (form.fecha !== entrega.fecha) {
       const avFecha = avisoEntregaAntesDeCompra(form.fecha, [custodia]);
-      if (avFecha && !window.confirm(avFecha)) return;
+      if (avFecha && !confirmarAvisos([avFecha])) return;
     }
     setConfirmando(true);
   };
@@ -3853,6 +3954,12 @@ function TabDiagnostico({ data, diag, isMobile, onEliminarCustodia, onEliminarHu
 
 // ─── PANEL AYUDA ─────────────────────────────────────────────────────────────
 const CHANGELOG = [
+  { v:"v8.20.0", d:"Diciembre 2026", items:[
+    "Custodias (nueva y editar): se valida el nº de albarán al guardar. NO se puede guardar un albarán de solo ceros (000000) ni uno que parezca una fecha. Se pide confirmación si está vacío, si no tiene el formato habitual (6 cifras, o P + cifras para un pedido), si ya existe con OTRO cliente, o si se parece a otro albarán del mismo cliente y fecha (posible errata de un dígito, ej. 227552 y 227752)",
+    "Custodias (nueva y editar): se valida la fecha de compra. NO se puede guardar con un año imposible (menor de 2000, como 0205) ni con una fecha futura; se pide confirmación si es de hace más de un año. Al editar, solo se valida lo que se ha cambiado, así que los datos antiguos no molestan",
+    "Entregas (Registrar entrega y Nueva entrega): aviso si ya hay otra entrega igual (misma custodia, mismo día, mismas unidades y mismo albarán de salida). Si además la fecha es anterior a la compra, los dos avisos salen juntos en un solo cuadro",
+    "Candado contra doble clic en Registrar entrega, Nueva entrega y Préstamo temporal: un doble clic ya no puede crear dos movimientos",
+  ]},
   { v:"v8.19.0", d:"Diciembre 2026", items:[
     "Diagnóstico: botón ✓ Marcar como revisado en los hallazgos de nivel REVISAR e INFO (no en los errores). El hallazgo desaparece de la lista y de los números de la pestaña, y queda guardado para todos los usuarios con quién lo revisó, cuándo y una nota opcional. Abajo hay una sección «Revisados» con el botón ↩ Volver a avisar. Si los datos del hallazgo cambian (otras unidades, otra fecha...), vuelve a avisar solo. Requiere crear una tabla en Supabase (supabase/migracion_diagnostico_revisados.sql); mientras no exista, el botón sale desactivado y la app funciona igual",
     "Entregas: al grabar una entrega (Registrar entrega, Nueva entrega, Registrar la que falta o cambiar la fecha al editarla) con una fecha anterior a la compra de su custodia, sale un aviso con las custodias afectadas y hay que confirmar para continuar",
@@ -4184,6 +4291,13 @@ const MANUAL_SECTIONS = [
     "Imprimir histórico: el botón 🖨️ Imprimir de arriba a la derecha imprime el listado completo, movimiento a movimiento, tal como lo ves (según el botón de tipo y el buscador). Las entregas salen desplegadas en árbol, con una rama por producto. Para el histórico de un cliente, escribe su nombre en el buscador y pulsa Imprimir.",
     "Hora de registro: el listado impreso incluye la hora, minuto y segundo en que se guardó cada movimiento. Los registros anteriores a la migración de datos no la conservan y salen con '—'.",
   ]},
+  { t:"Avisos al grabar", b:[
+    "Albarán de una custodia: no se puede guardar 000000 (ni solo ceros) ni algo que parezca una fecha. Si no hay albarán, déjalo en blanco; si es un pedido que aún no ha llegado, pon P + el nº de pedido (ej. P31735).",
+    "Se pide confirmación si el albarán está vacío, no tiene 6 cifras (ni P + cifras), ya existe con otro cliente (un albarán es de un solo cliente) o se parece a otro albarán del mismo cliente y fecha (por si es una errata de un dígito).",
+    "Fecha de compra: no se puede guardar con un año imposible (menor de 2000) ni en el futuro. Si es de hace más de un año, pregunta si es correcta.",
+    "Entregas: aviso si la fecha es anterior a la compra de la custodia, o si ya existe una entrega igual (misma custodia, día, unidades y albarán de salida). Si es una entrega distinta, se puede continuar.",
+    "Al editar una custodia solo se comprueba lo que has cambiado.",
+  ]},
   { t:"Diagnóstico", b:[
     "Pestaña 🩺 Diagnóstico: revisa todas las custodias, entregas y préstamos y muestra lo que parece un error. Se actualiza sola cada 10 segundos. Junto al nombre de la pestaña, un número rojo indica cuántos errores hay y un número naranja cuántos hallazgos hay por revisar.",
     "Errores (rojo, abiertos por defecto): custodias duplicadas (mismo albarán, referencia y unidades), datos imposibles (unidades a cero o negativas, entregadas que superan las compradas, fechas futuras) y entregas o préstamos cuya custodia ya no existe.",
@@ -4271,7 +4385,7 @@ function PanelAyuda({ onClose }) {
                 <LogoAD size={60} color="var(--accent)" />
               </div>
               <div style={{textAlign:'center'}}>
-                <div className="about-version">v8.19.0</div>
+                <div className="about-version">v8.20.0</div>
                 <div className="about-line">Gestor de Stocks y Custodias</div>
                 <div className="about-line">Recambios Ibiza S.A. · AD Parts Distribución</div>
               </div>
@@ -5055,7 +5169,7 @@ function MainApp({ onLogout, userEmail }) {
         <div className="sidebar-footer">
           <div className="krafted">Diseñado por <span>Yakoba Moreno</span></div>
           <div className="krafted" style={{ marginTop: 6 }}>Desarrollado en <span>Claude Code</span></div>
-          <div style={{ marginTop: 10 }}><span className="version-badge">v.8.19.0</span></div>
+          <div style={{ marginTop: 10 }}><span className="version-badge">v.8.20.0</span></div>
         </div>
       </aside>
 
@@ -5138,7 +5252,7 @@ function MainApp({ onLogout, userEmail }) {
           onClose={() => setEditEntregaTarget(null)} onSave={handleEditarEntrega} />;
       })()}
       {editTarget && (
-        <ModalEditarCustodia custodia={editTarget} clientes={clientes} onClose={() => setEditTarget(null)} onSave={handleEditar} />
+        <ModalEditarCustodia custodia={editTarget} clientes={clientes} custodias={data.custodias} onClose={() => setEditTarget(null)} onSave={handleEditar} />
       )}
       {deleteTarget && (
         <ModalConfirmar
@@ -5245,7 +5359,7 @@ function MainApp({ onLogout, userEmail }) {
         <ModalNuevaCustodia clientes={clientes} custodias={data.custodias} onClose={() => setModal(null)} onSave={handleNuevaCustodia} />
       )}
       {selectedCustodia && (
-        <ModalEntrega custodia={selectedCustodia} onClose={() => setSelectedCustodia(null)} onSave={handleEntrega} allCustodias={data.custodias} />
+        <ModalEntrega custodia={selectedCustodia} onClose={() => setSelectedCustodia(null)} onSave={handleEntrega} allCustodias={data.custodias} entregas={data.entregas} />
       )}
       {prestamoTarget && (
         <ModalPrestamo custodia={prestamoTarget} onClose={() => setPrestamoTarget(null)} onSave={handlePrestamo} />
