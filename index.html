@@ -115,6 +115,9 @@
   /* Qué haría el botón Reparar: amarillo intenso para que destaque (en tema claro, ámbar oscuro para que se lea) */
   .diag-destacado { color: #FFD400; font-weight: 700; }
   [data-theme="light"] .diag-destacado { color: #9a6b00; }
+  /* Aviso de que algo no se puede reparar solo: rojo intenso, legible en tema oscuro y claro */
+  .diag-alerta { color: #FF4040; font-weight: 700; }
+  [data-theme="light"] .diag-alerta { color: #C4000F; }
   .btn { display: inline-flex; align-items: center; gap: 6px; padding: 9px 16px; border-radius: 8px; border: none; cursor: pointer; font-family: 'Syne', sans-serif; font-size: calc(13px * var(--fs, 1)); font-weight: 600; transition: all 0.15s; }
   .btn-primary { background: var(--accent); color: #fff; }
   .btn-primary:hover { filter: brightness(1.1); }
@@ -632,8 +635,8 @@ function diagnosticarDatos(data) {
       return {
         key: "des-" + c.id, custodias: [c], ver: { custodiaIds: [c.id] }, reparar: plan,
         titulo: `Marca ${c.udsEntregadas} uds. entregadas, pero entregas (${plan.ent}) + préstamos sin saldar (${plan.pre}) suman ${plan.esperado}`,
-        textos: plan.bloqueo ? ["🔧 No se puede reparar sola: " + plan.bloqueo] : [],
         destacado: plan.bloqueo ? null : `🔧 Reparar dejaría ${plan.esperado} entregadas y ${plan.total - plan.esperado} pendientes (ahora: ${plan.actual} y ${plan.total - plan.actual}).`,
+        alerta: plan.bloqueo ? "🔧 No se puede reparar sola: " + plan.bloqueo : null,
       };
     }));
 
@@ -3519,6 +3522,9 @@ function TabDiagnostico({ data, diag, isMobile, onEliminarCustodia, onEliminarHu
                         {item.destacado && (
                           <div className="diag-destacado" style={{ fontFamily: "var(--mono,monospace)", fontSize: fs(11), marginTop: 4 }}>{item.destacado}</div>
                         )}
+                        {item.alerta && (
+                          <div className="diag-alerta" style={{ fontFamily: "var(--mono,monospace)", fontSize: fs(11), marginTop: 4 }}>{item.alerta}</div>
+                        )}
                         {(item.textos || []).map((t, i) => (
                           <div key={i} style={{ fontFamily: "var(--mono,monospace)", fontSize: fs(11), color: "var(--text-dim)", marginTop: 4 }}>{t}</div>
                         ))}
@@ -3584,6 +3590,9 @@ function TabDiagnostico({ data, diag, isMobile, onEliminarCustodia, onEliminarHu
 
 // ─── PANEL AYUDA ─────────────────────────────────────────────────────────────
 const CHANGELOG = [
+  { v:"v8.15.1", d:"Diciembre 2026", items:[
+    "Diagnóstico: en 'Entregadas que no cuadran', el aviso '🔧 No se puede reparar sola: …' sale ahora en rojo intenso y en negrita (más claro en el tema oscuro y más oscuro en el claro, para que se lea bien en los dos)",
+  ]},
   { v:"v8.15.0", d:"Diciembre 2026", items:[
     "Entregas: los filtros de cliente y de referencia ahora se suman. Eligiendo un cliente y una referencia salen las entregas de ese cliente en esa referencia, con el total y el botón Imprimir. Cada desplegable solo ofrece lo que tiene entregas con el otro filtro elegido",
     "Entregas: la lista por referencia tiene dos columnas nuevas, Cliente y Albarán custodia (el albarán de la custodia de la que salió la entrega), para saber a quién y de qué custodia es cada entrega",
@@ -3979,7 +3988,7 @@ function PanelAyuda({ onClose }) {
                 <LogoAD size={60} color="var(--accent)" />
               </div>
               <div style={{textAlign:'center'}}>
-                <div className="about-version">v8.15.0</div>
+                <div className="about-version">v8.15.1</div>
                 <div className="about-line">Gestor de Stocks y Custodias</div>
                 <div className="about-line">Recambios Ibiza S.A. · AD Parts Distribución</div>
               </div>
@@ -4693,7 +4702,7 @@ function MainApp({ onLogout, userEmail }) {
         <div className="sidebar-footer">
           <div className="krafted">Diseñado por <span>Yakoba Moreno</span></div>
           <div className="krafted" style={{ marginTop: 6 }}>Desarrollado en <span>Claude Code</span></div>
-          <div style={{ marginTop: 10 }}><span className="version-badge">v.8.15.0</span></div>
+          <div style={{ marginTop: 10 }}><span className="version-badge">v.8.15.1</span></div>
         </div>
       </aside>
 
