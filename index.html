@@ -380,7 +380,15 @@ async function apiFetch(path, options = {}) {
     if (_onAuthExpired) _onAuthExpired();
     throw new Error("Sesión caducada, vuelve a iniciar sesión.");
   }
-  if (!res.ok) throw new Error("Error de red (" + res.status + ")");
+  if (!res.ok) {
+    let cuerpo = null;
+    try { cuerpo = await res.clone().json(); } catch (_) {}
+    const err = new Error("Error de red (" + res.status + ")");
+    err.status = res.status;
+    err.codigo = cuerpo && cuerpo.code;            // p. ej. "23514" = la base de datos rechaza la regla de unidades
+    err.detalle = cuerpo && (cuerpo.message || cuerpo.details);
+    throw err;
+  }
   return res;
 }
 
@@ -418,6 +426,18 @@ async function dbUpdateWhere(table, column, value, patchRow) {
 
 async function dbDelete(table, id) {
   await apiFetch(`/rest/v1/${table}?id=eq.${encodeURIComponent(id)}`, { method: "DELETE" });
+}
+
+// Funciones de la base de datos (supabase/migracion_candado_unidades.sql): cada una es UNA transacción
+// y suma/resta las unidades dentro de la base de datos, nunca con un valor calculado en pantalla.
+async function dbRpc(nombre, args) {
+  const res = await apiFetch(`/rest/v1/rpc/${nombre}`, { method: "POST", body: JSON.stringify(args || {}) });
+  return res.json();
+}
+// Aplica a la lista de custodias los contadores nuevos que devuelve la base de datos ({id: unidades})
+function aplicarContadores(custodias, contadores) {
+  const c = contadores || {};
+  return custodias.map(x => x.id in c ? { ...x, udsEntregadas: c[x.id] } : x);
 }
 
 // ─── MAPEO camelCase (app) ↔ snake_case (columnas de Supabase) ─────────────
@@ -3954,6 +3974,13 @@ function TabDiagnostico({ data, diag, isMobile, onEliminarCustodia, onEliminarHu
 
 // ─── PANEL AYUDA ─────────────────────────────────────────────────────────────
 const CHANGELOG = [
+  { v:"v8.21.0", d:"Diciembre 2026", items:[
+    "Candado en la base de datos para las unidades entregadas: la base de datos ya NO acepta unidades entregadas negativas ni mayores que las compradas, ni entregas o préstamos con 0 unidades. Requiere ejecutar supabase/migracion_candado_unidades.sql en Supabase antes de publicar esta versión",
+    "Las unidades se suman dentro de la base de datos (nunca se sobrescriben con un valor calculado en la pantalla de cada PC) en Registrar entrega, Nueva entrega, Préstamo, Saldar deuda, Editar y Eliminar entrega, Revertir y las reparaciones del Diagnóstico. Si dos personas entregan a la vez, no se pierde ninguna suma, y si ya no quedan unidades suficientes la segunda recibe un aviso claro en vez de dejar un descuadre",
+    "La entrega (o la entrega múltiple entera) y la suma de sus unidades se guardan juntas o no se guarda nada: ya no puede quedar una entrega sin descontar, ni al revés",
+    "El nº de entrega lo asigna la base de datos con una secuencia: no se repite aunque dos personas entreguen a la vez y tampoco se reutiliza si se borra una entrega",
+    "Editar una custodia ahora solo guarda los campos que se han cambiado, así no pisa las unidades entregadas ni cambios hechos por otra persona mientras tenías la ventana abierta",
+  ]},
   { v:"v8.20.0", d:"Diciembre 2026", items:[
     "Custodias (nueva y editar): se valida el nº de albarán al guardar. NO se puede guardar un albarán de solo ceros (000000) ni uno que parezca una fecha. Se pide confirmación si está vacío, si no tiene el formato habitual (6 cifras, o P + cifras para un pedido), si ya existe con OTRO cliente, o si se parece a otro albarán del mismo cliente y fecha (posible errata de un dígito, ej. 227552 y 227752)",
     "Custodias (nueva y editar): se valida la fecha de compra. NO se puede guardar con un año imposible (menor de 2000, como 0205) ni con una fecha futura; se pide confirmación si es de hace más de un año. Al editar, solo se valida lo que se ha cambiado, así que los datos antiguos no molestan",
@@ -4291,6 +4318,12 @@ const MANUAL_SECTIONS = [
     "Imprimir histórico: el botón 🖨️ Imprimir de arriba a la derecha imprime el listado completo, movimiento a movimiento, tal como lo ves (según el botón de tipo y el buscador). Las entregas salen desplegadas en árbol, con una rama por producto. Para el histórico de un cliente, escribe su nombre en el buscador y pulsa Imprimir.",
     "Hora de registro: el listado impreso incluye la hora, minuto y segundo en que se guardó cada movimiento. Los registros anteriores a la migración de datos no la conservan y salen con '—'.",
   ]},
+  { t:"Protección de las unidades", b:[
+    "La base de datos no deja guardar unidades entregadas negativas ni mayores que las compradas, ni entregas o préstamos con 0 unidades.",
+    "Cada entrega, préstamo, eliminación o devolución se guarda junto con su suma o resta de unidades, en una sola operación: o se hace todo o no se hace nada.",
+    "Si dos personas entregan de la misma custodia a la vez, las dos entregas se suman bien. Si ya no quedan unidades para la segunda, sale un aviso («esa custodia ya no tiene unidades suficientes») y se recargan los datos; no se guarda nada.",
+    "El nº de entrega (000001, 000002...) lo da la base de datos: nunca se repite y no se vuelve a usar si se borra una entrega.",
+  ]},
   { t:"Avisos al grabar", b:[
     "Albarán de una custodia: no se puede guardar 000000 (ni solo ceros) ni algo que parezca una fecha. Si no hay albarán, déjalo en blanco; si es un pedido que aún no ha llegado, pon P + el nº de pedido (ej. P31735).",
     "Se pide confirmación si el albarán está vacío, no tiene 6 cifras (ni P + cifras), ya existe con otro cliente (un albarán es de un solo cliente) o se parece a otro albarán del mismo cliente y fecha (por si es una errata de un dígito).",
@@ -4385,7 +4418,7 @@ function PanelAyuda({ onClose }) {
                 <LogoAD size={60} color="var(--accent)" />
               </div>
               <div style={{textAlign:'center'}}>
-                <div className="about-version">v8.20.0</div>
+                <div className="about-version">v8.21.0</div>
                 <div className="about-line">Gestor de Stocks y Custodias</div>
                 <div className="about-line">Recambios Ibiza S.A. · AD Parts Distribución</div>
               </div>
@@ -4808,7 +4841,15 @@ function MainApp({ onLogout, userEmail }) {
       return await fn();
     } catch (e) {
       console.error(e);
-      alert(errorMsg);
+      if (e && e.codigo === "23514") {
+        alert("⚠️ No se ha guardado: esa custodia ya no tiene unidades suficientes. Otra persona ha registrado una entrega o un préstamo mientras tanto. Se vuelven a cargar los datos actuales; revísalos y repite la operación si hace falta.");
+        pollRemote(setData);
+      } else if (e && e.codigo === "P0002") {
+        alert("⚠️ No se ha guardado: esa custodia ya no existe (alguien la ha eliminado). Se vuelven a cargar los datos actuales.");
+        pollRemote(setData);
+      } else {
+        alert(errorMsg);
+      }
     } finally {
       savingRef.current = false;
       setSaveStatus("saved");
@@ -4825,81 +4866,65 @@ function MainApp({ onLogout, userEmail }) {
     setModal(null);
   }, "No se pudo guardar la custodia. Comprueba tu conexión e inténtalo de nuevo.");
 
+  // El nº de entrega y la suma de unidades los hace la base de datos en una sola operación
   const handleEntrega = (entregaData) => persistGuard(async () => {
-    const numE = formatNumE(getNextNumEntrega([...data.entregas, ...(data.entregasAnuladas || [])]));
-    const entregaConNum = { ...entregaData, numEntrega: numE };
-    const custodia = data.custodias.find(c => c.id === entregaData.custodiaId);
-    const nuevasUds = custodia.udsEntregadas + entregaData.uds;
-    const [entRow] = await dbInsert('entregas', [toRow(entregaConNum, ENTREGA_FIELDS)]);
-    await dbUpdate('custodias', custodia.id, toRow({ udsEntregadas: nuevasUds }, CUSTODIA_FIELDS));
-    const savedEntrega = fromRow(entRow, ENTREGA_FIELDS);
+    const r = await dbRpc('registrar_entregas', { p_entregas: [toRow(entregaData, ENTREGA_FIELDS)], p_sumar: true });
+    const guardadas = (r.entregas || []).map(x => fromRow(x, ENTREGA_FIELDS));
     setData(d => ({
       ...d,
-      custodias: d.custodias.map(c => c.id === custodia.id ? { ...c, udsEntregadas: nuevasUds } : c),
-      entregas: [...d.entregas, savedEntrega],
+      custodias: aplicarContadores(d.custodias, r.contadores),
+      entregas: [...d.entregas, ...guardadas],
     }));
     setSelectedCustodia(null);
   }, "No se pudo registrar la entrega. Comprueba tu conexión e inténtalo de nuevo.");
 
   const handleNuevaEntrega = (nuevasEntregas) => persistGuard(async () => {
-    let nextNum = getNextNumEntrega([...data.entregas, ...(data.entregasAnuladas || [])]);
     const grupoId = uid(); // ID compartido para identificar la entrega múltiple
-    const numeradas = nuevasEntregas.map(e => ({ ...e, numEntrega: formatNumE(nextNum++), grupoEntrega: grupoId }));
-    const rows = await dbInsert('entregas', numeradas.map(e => toRow(e, ENTREGA_FIELDS)));
-    const savedEntregas = rows.map(r => fromRow(r, ENTREGA_FIELDS));
-    // Sumar deltas por custodia (una línea puede repetir custodia) y actualizar cada una una sola vez
-    const deltaPorCustodia = {};
-    numeradas.forEach(e => { deltaPorCustodia[e.custodiaId] = (deltaPorCustodia[e.custodiaId] || 0) + e.uds; });
-    const actualizaciones = await Promise.all(Object.entries(deltaPorCustodia).map(async ([custodiaId, delta]) => {
-      const c = data.custodias.find(c => c.id === custodiaId);
-      const nuevasUds = c.udsEntregadas + delta;
-      await dbUpdate('custodias', custodiaId, toRow({ udsEntregadas: nuevasUds }, CUSTODIA_FIELDS));
-      return { custodiaId, nuevasUds };
-    }));
+    const filas = nuevasEntregas.map(e => toRow({ ...e, grupoEntrega: grupoId }, ENTREGA_FIELDS));
+    // Todas las líneas y la suma de unidades de cada custodia se guardan juntas, o no se guarda nada
+    const r = await dbRpc('registrar_entregas', { p_entregas: filas, p_sumar: true });
+    const savedEntregas = (r.entregas || []).map(x => fromRow(x, ENTREGA_FIELDS));
     setData(d => ({
       ...d,
-      custodias: d.custodias.map(c => {
-        const r = actualizaciones.find(r => r.custodiaId === c.id);
-        return r ? { ...c, udsEntregadas: r.nuevasUds } : c;
-      }),
+      custodias: aplicarContadores(d.custodias, r.contadores),
       entregas: [...d.entregas, ...savedEntregas],
     }));
     setShowNuevaEntrega(false);
   }, "No se pudo registrar la entrega múltiple. Comprueba tu conexión e inténtalo de nuevo.");
 
   const handlePrestamo = (prestamoData) => persistGuard(async () => {
-    // Préstamo: incrementa udsEntregadas (físicamente salen) + guarda deuda
-    const custodia = data.custodias.find(c => c.id === prestamoData.custodiaId);
-    const nuevasUds = custodia.udsEntregadas + prestamoData.uds;
-    const [row] = await dbInsert('prestamos', [toRow(prestamoData, PRESTAMO_FIELDS)]);
-    await dbUpdate('custodias', custodia.id, toRow({ udsEntregadas: nuevasUds }, CUSTODIA_FIELDS));
-    const saved = fromRow(row, PRESTAMO_FIELDS);
+    // Préstamo: incrementa udsEntregadas (físicamente salen) + guarda deuda, en una sola operación
+    const r = await dbRpc('registrar_prestamo', { p_prestamo: toRow(prestamoData, PRESTAMO_FIELDS) });
+    const saved = fromRow(r.prestamo, PRESTAMO_FIELDS);
     setData(d => ({
       ...d,
-      custodias: d.custodias.map(c => c.id === custodia.id ? { ...c, udsEntregadas: nuevasUds } : c),
+      custodias: d.custodias.map(c => c.id === saved.custodiaId ? { ...c, udsEntregadas: r.contador } : c),
       prestamos: [...(d.prestamos || []), saved],
     }));
     setPrestamoTarget(null);
   }, "No se pudo registrar el préstamo. Comprueba tu conexión e inténtalo de nuevo.");
 
   const handleSaldarDeuda = (prestamoId) => persistGuard(async () => {
-    const prestamo = (data.prestamos || []).find(p => p.id === prestamoId);
-    await dbUpdate('prestamos', prestamoId, { saldado: true });
-    const custodia = prestamo ? data.custodias.find(c => c.id === prestamo.custodiaId) : null;
-    let nuevasUds = null;
-    if (custodia) {
-      nuevasUds = Math.max(0, custodia.udsEntregadas - prestamo.uds);
-      await dbUpdate('custodias', custodia.id, toRow({ udsEntregadas: nuevasUds }, CUSTODIA_FIELDS));
-    }
+    // La base de datos salda el préstamo (solo una vez) y devuelve sus unidades a la custodia
+    const r = await dbRpc('saldar_prestamo', { p_id: prestamoId });
     setData(d => ({
       ...d,
       prestamos: (d.prestamos || []).map(p => p.id === prestamoId ? { ...p, saldado: true } : p),
-      custodias: custodia ? d.custodias.map(c => c.id === custodia.id ? { ...c, udsEntregadas: nuevasUds } : c) : d.custodias,
+      custodias: r.saldado && r.contador !== null && r.contador !== undefined ? d.custodias.map(c => c.id === r.custodia_id ? { ...c, udsEntregadas: r.contador } : c) : d.custodias,
     }));
   }, "No se pudo saldar la deuda. Inténtalo de nuevo.");
 
   const handleEditar = (updated) => persistGuard(async () => {
-    const [row] = await dbUpdate('custodias', updated.id, toRow(updated, CUSTODIA_FIELDS));
+    // Solo se envían los campos que ha cambiado quien edita: así no se pisan cambios de otras personas
+    // (por ejemplo las unidades entregadas, que pueden haber cambiado desde que se abrió la ventana)
+    const original = data.custodias.find(c => c.id === updated.id) || {};
+    const cambios = {};
+    Object.keys(CUSTODIA_FIELDS).forEach(k => {
+      if (k === "createdAt") return;
+      if (String(updated[k] ?? "") !== String(original[k] ?? "")) cambios[k] = updated[k];
+    });
+    if (Object.keys(cambios).length === 0) { setEditTarget(null); return; }
+    const [row] = await dbUpdate('custodias', updated.id, toRow(cambios, CUSTODIA_FIELDS));
     const saved = fromRow(row, CUSTODIA_FIELDS);
     setData(d => ({ ...d, custodias: d.custodias.map(c => c.id === saved.id ? saved : c) }));
     setEditTarget(null);
@@ -4925,14 +4950,21 @@ function MainApp({ onLogout, userEmail }) {
     const entregaOriginal = data.entregas.find(e => e.id === entregaActualizada.id);
     const difUds = Number(entregaActualizada.uds) - Number(entregaOriginal.uds);
     const custodia = data.custodias.find(c => c.id === entregaActualizada.custodiaId);
-    const nuevasUds = Math.max(0, custodia.udsEntregadas + difUds);
-    const [entRow] = await dbUpdate('entregas', entregaActualizada.id, toRow(entregaActualizada, ENTREGA_FIELDS));
-    await dbUpdate('custodias', custodia.id, toRow({ udsEntregadas: nuevasUds }, CUSTODIA_FIELDS));
+    // Primero se ajusta el contador en la base de datos: si ya no hay unidades, falla sin tocar la entrega
+    let contador = null;
+    if (difUds !== 0) contador = await dbRpc('ajustar_entregadas', { p_custodia_id: custodia.id, p_delta: difUds });
+    let entRow;
+    try {
+      [entRow] = await dbUpdate('entregas', entregaActualizada.id, toRow(entregaActualizada, ENTREGA_FIELDS));
+    } catch (e) {
+      if (difUds !== 0) { try { await dbRpc('ajustar_entregadas', { p_custodia_id: custodia.id, p_delta: -difUds }); } catch (_) {} }
+      throw e;
+    }
     const savedEntrega = fromRow(entRow, ENTREGA_FIELDS);
     setData(d => ({
       ...d,
       entregas: d.entregas.map(e => e.id === savedEntrega.id ? savedEntrega : e),
-      custodias: d.custodias.map(c => c.id === custodia.id ? { ...c, udsEntregadas: nuevasUds } : c),
+      custodias: contador !== null ? d.custodias.map(c => c.id === custodia.id ? { ...c, udsEntregadas: contador } : c) : d.custodias,
     }));
     setEditEntregaTarget(null);
   }, "No se pudieron guardar los cambios de la entrega. Inténtalo de nuevo.");
@@ -5008,9 +5040,8 @@ function MainApp({ onLogout, userEmail }) {
       const suma = (lista, f) => (lista || []).filter(x => x.custodiaId === custodiaId && f(x)).reduce((t, x) => t + Number(x.uds || 0), 0);
       const plan = planReparacionEntregadas(c, suma(fresh.entregas, () => true), suma(fresh.prestamos, p => !p.saldado));
       if (plan.actual !== plan.esperado) { setData(fresh); alert("Las unidades entregadas de esta custodia no cuadran con sus entregas. No se ha eliminado nada; arréglalo antes en 'Entregadas que no cuadran'."); return; }
-      const nuevas = plan.actual - Number(e.uds);
-      await dbDelete('entregas', e.id);
-      await dbUpdate('custodias', c.id, toRow({ udsEntregadas: nuevas }, CUSTODIA_FIELDS));
+      const rr = await dbRpc('eliminar_entrega', { p_id: e.id });
+      const nuevas = rr.contador !== null && rr.contador !== undefined ? rr.contador : plan.actual - Number(e.uds);
       setData({ ...fresh, entregas: fresh.entregas.filter(x => x.id !== e.id), custodias: fresh.custodias.map(x => x.id === c.id ? { ...x, udsEntregadas: nuevas } : x) });
     }, "No se pudo eliminar la entrega repetida. Inténtalo de nuevo.");
   };
@@ -5030,10 +5061,10 @@ function MainApp({ onLogout, userEmail }) {
       alert(faltan <= 0 ? "Esta custodia ya cuadra (alguien la ha corregido). No se ha registrado nada." : `Los datos han cambiado desde que abriste la ventana: ahora faltan ${faltan} uds. en lugar de ${uds}. No se ha registrado nada; revisa el Diagnóstico.`);
       return;
     }
-    const numE = formatNumE(getNextNumEntrega([...fresh.entregas, ...(fresh.entregasAnuladas || [])]));
-    const entrega = { id: uid(), custodiaId, fecha, uds, albaran, operario, notas, numEntrega: numE };
-    const [row] = await dbInsert('entregas', [toRow(entrega, ENTREGA_FIELDS)]);
-    setData({ ...fresh, entregas: [...fresh.entregas, fromRow(row, ENTREGA_FIELDS)] });
+    // p_sumar:false = crea la entrega (con su nº de la secuencia) sin tocar el contador: esas unidades ya contaban
+    const entrega = { id: uid(), custodiaId, fecha, uds, albaran, operario, notas };
+    const rr = await dbRpc('registrar_entregas', { p_entregas: [toRow(entrega, ENTREGA_FIELDS)], p_sumar: false });
+    setData({ ...fresh, entregas: [...fresh.entregas, ...(rr.entregas || []).map(x => fromRow(x, ENTREGA_FIELDS))] });
   }, "No se pudo registrar la entrega. Inténtalo de nuevo.");
 
   // Elimina una entrega o préstamo cuya custodia ya no existe (no toca ningún stock)
@@ -5056,17 +5087,12 @@ function MainApp({ onLogout, userEmail }) {
   }, "No se pudo eliminar el movimiento. Inténtalo de nuevo.");
 
   const handleDeleteEntrega = (entrega) => persistGuard(async () => {
-    await dbDelete('entregas', entrega.id);
-    const custodia = data.custodias.find(c => c.id === entrega.custodiaId);
-    let nuevasUds = null;
-    if (custodia) {
-      nuevasUds = Math.max(0, custodia.udsEntregadas - entrega.uds);
-      await dbUpdate('custodias', custodia.id, toRow({ udsEntregadas: nuevasUds }, CUSTODIA_FIELDS));
-    }
+    // La base de datos borra la entrega y devuelve sus unidades a la custodia en una sola operación
+    const r = await dbRpc('eliminar_entrega', { p_id: entrega.id });
     setData(d => ({
       ...d,
       entregas: d.entregas.filter(e => e.id !== entrega.id),
-      custodias: custodia ? d.custodias.map(c => c.id === custodia.id ? { ...c, udsEntregadas: nuevasUds } : c) : d.custodias,
+      custodias: r.contador !== null && r.contador !== undefined ? d.custodias.map(c => c.id === entrega.custodiaId ? { ...c, udsEntregadas: r.contador } : c) : d.custodias,
     }));
     setDeleteEntregaTarget(null);
   }, "No se pudo eliminar la entrega. Inténtalo de nuevo.");
@@ -5102,11 +5128,8 @@ function MainApp({ onLogout, userEmail }) {
     }
     const custodiasNuevas = {};
     await Promise.all(Object.entries(devueltoPorCustodia).map(async ([custodiaId, devuelto]) => {
-      const c = data.custodias.find(x => x.id === custodiaId);
-      if (!c) return;
-      const nuevasUds = Math.max(0, c.udsEntregadas - devuelto);
-      await dbUpdate('custodias', custodiaId, toRow({ udsEntregadas: nuevasUds }, CUSTODIA_FIELDS));
-      custodiasNuevas[custodiaId] = nuevasUds;
+      if (!data.custodias.some(x => x.id === custodiaId)) return;
+      custodiasNuevas[custodiaId] = await dbRpc('ajustar_entregadas', { p_custodia_id: custodiaId, p_delta: -devuelto });
     }));
     setData(d => ({
       ...d,
@@ -5169,7 +5192,7 @@ function MainApp({ onLogout, userEmail }) {
         <div className="sidebar-footer">
           <div className="krafted">Diseñado por <span>Yakoba Moreno</span></div>
           <div className="krafted" style={{ marginTop: 6 }}>Desarrollado en <span>Claude Code</span></div>
-          <div style={{ marginTop: 10 }}><span className="version-badge">v.8.20.0</span></div>
+          <div style={{ marginTop: 10 }}><span className="version-badge">v.8.21.0</span></div>
         </div>
       </aside>
 

@@ -14,6 +14,7 @@ supabase/
   migracion_categoria_producto.sql → categoría de producto en las custodias (v8.8.0)
   migracion_entregas_anuladas.sql  → entregas anuladas / revertidas (v8.9.0)
   migracion_diagnostico_revisados.sql → hallazgos del Diagnóstico marcados como revisados (v8.19.0)
+  migracion_candado_unidades.sql   → candado de unidades entregadas, nº de entrega por secuencia y funciones atómicas (v8.21.0)
 APP/HTML/Archivo de versiones/    → histórico de versiones anteriores (v6.0 → v8.0.2), solo referencia
 MANUAL/
   Manual Gestor Custodias v6.0.pdf
