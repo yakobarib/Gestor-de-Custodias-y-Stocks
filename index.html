@@ -565,6 +565,14 @@ function planReparacionEntregadas(c, ent, pre) {
   return { custodiaId: c.id, actual, esperado, total, ent, pre, bloqueo };
 }
 
+// Entregas "repetidas": misma custodia, mismo día, mismas unidades y mismo albarán de salida.
+const claveEntregaRepetida = e => e.custodiaId + "|" + String(e.fecha).slice(0, 10) + "|" + Number(e.uds) + "|" + claveAlbaran(e.albaran);
+// De la más antigua a la más reciente: por fecha de registro y, si coinciden (datos importados), por número de entrega
+const porRecenciaEntrega = (a, b) =>
+  String(a.createdAt || "").localeCompare(String(b.createdAt || "")) ||
+  String(a.numEntrega || "").localeCompare(String(b.numEntrega || "")) ||
+  String(a.id).localeCompare(String(b.id));
+
 // Revisa todos los datos y devuelve una lista de categorías con sus hallazgos.
 // nivel: "error" (casi seguro un fallo), "aviso" (conviene revisar), "info" (datos incompletos).
 function diagnosticarDatos(data) {
@@ -646,13 +654,22 @@ function diagnosticarDatos(data) {
 
   // 5. Posibles entregas repetidas
   add("entregasRepetidas", "aviso", "🚚", "Posibles entregas repetidas",
-    "Varias entregas de la misma custodia, el mismo día, con las mismas unidades y el mismo albarán de salida. Puede ser legítimo (dos entregas iguales) o una entrega introducida dos veces.",
-    agrupar(entregas, e => e.custodiaId + "|" + String(e.fecha).slice(0, 10) + "|" + Number(e.uds) + "|" + claveAlbaran(e.albaran)).filter(g => g.length > 1).map(g => {
+    "Varias entregas de la misma custodia, el mismo día, con las mismas unidades y el mismo albarán de salida. Puede ser legítimo (dos entregas iguales) o una entrega introducida dos veces. Si es un duplicado, 🔧 Reparar elimina la más reciente (pide confirmación y muestra el antes y el después).",
+    agrupar(entregas, claveEntregaRepetida).filter(g => g.length > 1).map(g => {
       const c = cust[g[0].custodiaId];
+      const orden = g.slice().sort(porRecenciaEntrega);
+      const ultima = orden[orden.length - 1], uds = Number(ultima.uds);
+      // Reparar elimina la más reciente. Solo si la custodia cuadra: si no, antes hay que arreglar ese descuadre
+      const actual = c ? Number(c.udsEntregadas) : 0, total = c ? Number(c.udsTotales) : 0;
+      const cuadra = c && actual === (sumEnt[c.id] || 0) + (sumPre[c.id] || 0);
+      const descE = e => `#${e.numEntrega || "—"} (${e.operario || "—"}, registrada ${fmtDateTime(e.createdAt)})`;
       return {
         key: "er-" + g[0].id, custodias: c ? [c] : [], ver: { entregaIds: g.map(e => e.id), contextoCustodiaIds: [g[0].custodiaId] },
         titulo: `${c ? c.referencia + " · " : ""}${g[0].uds} uds. el ${fmt(g[0].fecha)} — ${g.length} entregas iguales`,
-        textos: g.slice().sort(porCreacion).map(e => `Entrega #${e.numEntrega || "—"} · ${e.operario || "—"} · registrada ${fmtDateTime(e.createdAt)}`),
+        textos: orden.map(e => `Entrega #${e.numEntrega || "—"} · ${e.operario || "—"} · registrada ${fmtDateTime(e.createdAt)}`),
+        repararRepetida: c ? { custodiaId: c.id, entregaId: ultima.id, uds, numEntrega: ultima.numEntrega, operario: ultima.operario, createdAt: ultima.createdAt, quedan: g.length - 1, conservada: orden[0], actual, total, bloqueo: cuadra ? "" : "Las unidades entregadas de esta custodia además no cuadran con sus entregas (mira 'Entregadas que no cuadran'). Arréglalo primero para no tapar un fallo mayor." } : null,
+        destacado: c && cuadra ? `🔧 Reparar eliminaría la entrega ${descE(ultima)} y dejaría ${g.length - 1} ${g.length - 1 === 1 ? "entrega" : "entregas"}. ${uds === 1 ? "La unidad volvería" : "Las " + uds + " uds. volverían"} al stock pendiente (entregadas: ${actual} → ${actual - uds}, pendientes: ${total - actual} → ${total - actual + uds}).` : null,
+        alerta: c && !cuadra ? "🔧 No se puede reparar sola: las unidades entregadas de esta custodia además no cuadran con sus entregas. Arréglalo primero en 'Entregadas que no cuadran'." : null,
       };
     }));
 
@@ -3553,7 +3570,7 @@ const NIVELES_DIAG = {
 };
 const MAX_ITEMS_DIAG = 60;
 
-function TabDiagnostico({ data, diag, isMobile, onEliminarCustodia, onEliminarHuerfana, onReparar, onRegistrarFalta, abiertos, setAbiertos, onIrA, scrollInicial }) {
+function TabDiagnostico({ data, diag, isMobile, onEliminarCustodia, onEliminarHuerfana, onReparar, onRegistrarFalta, onRepararRepetida, abiertos, setAbiertos, onIrA, scrollInicial }) {
   const raiz = useRef(null);
   // Al volver desde otra pantalla se recupera la posición en la lista
   useEffect(() => {
@@ -3633,6 +3650,10 @@ function TabDiagnostico({ data, diag, isMobile, onEliminarCustodia, onEliminarHu
                               title={item.reparar.bloqueo ? "No se puede reparar sola: " + item.reparar.bloqueo : "Corrige las unidades entregadas (pide confirmación)"}
                               style={item.reparar.bloqueo ? { opacity: 0.4, cursor: "not-allowed" } : undefined}
                               onClick={() => onReparar(item)}>🔧 Reparar</button>}
+                            {item.repararRepetida && !isMobile && <button className="btn btn-primary btn-sm" disabled={!!item.repararRepetida.bloqueo}
+                              title={item.repararRepetida.bloqueo ? "No se puede reparar sola: " + item.repararRepetida.bloqueo : "Elimina la entrega más reciente de este grupo (pide confirmación)"}
+                              style={item.repararRepetida.bloqueo ? { opacity: 0.4, cursor: "not-allowed" } : undefined}
+                              onClick={() => onRepararRepetida(item)}>🔧 Reparar</button>}
                             {item.registrarFalta && !isMobile && <button className="btn btn-ghost btn-sm" title="Crea la entrega que falta en el historial, con su fecha y operario reales. No cambia el stock"
                               onClick={() => onRegistrarFalta(item)}>➕ Registrar entrega que falta</button>}
                             {item.eliminarHuerfana && !isMobile && <button className="btn btn-danger btn-sm" title="Elimina este movimiento sin custodia (pide confirmación)"
@@ -3712,6 +3733,10 @@ function TabDiagnostico({ data, diag, isMobile, onEliminarCustodia, onEliminarHu
 
 // ─── PANEL AYUDA ─────────────────────────────────────────────────────────────
 const CHANGELOG = [
+  { v:"v8.18.0", d:"Diciembre 2026", items:[
+    "Diagnóstico: en 'Posibles entregas repetidas', nuevo botón 🔧 Reparar (solo en ordenador) que elimina la entrega más reciente del grupo. Si las entregas se registraron a la vez (datos importados), se considera la más reciente la de número más alto. Muestra qué entrega se elimina y cuál se conserva, el antes y el después de entregadas y pendientes, y pide confirmación",
+    "Las unidades de la entrega eliminada vuelven a la custodia como pendientes (la app avisa de que hay que confirmar que siguen en el almacén). Antes de borrar se vuelve a comprobar en la base de datos que el grupo sigue repetido y que la custodia cuadra; si la custodia además tiene las entregadas descuadradas, el botón queda desactivado hasta arreglar eso primero",
+  ]},
   { v:"v8.17.0", d:"Diciembre 2026", items:[
     "Entregas: nuevo filtro por ubicación (CENTRAL, MONTECRISTO...), igual que en Custodias. Los tres filtros (cliente, referencia y ubicación) se suman y cada desplegable solo ofrece lo que tiene entregas con los otros elegidos. La lista de ubicaciones sale de los datos, así que si aparece una nueva sale sola",
   ]},
@@ -4041,6 +4066,7 @@ const MANUAL_SECTIONS = [
     "Info (azul): custodias activas sin albarán, sin categoría o sin descripción.",
     "Eliminar un duplicado (solo en ordenador): en cada grupo de duplicadas, botón 🗑️ Eliminar en la línea sobrante, con confirmación. Si esa custodia ya tiene entregas o préstamos, el botón queda desactivado para no perder historial.",
     "Cada categoría se despliega o se pliega pulsando su título; si hay más de 60 hallazgos se muestran los primeros.",
+    "Posibles entregas repetidas: si es un duplicado, 🔧 Reparar (solo en ordenador) elimina la entrega más reciente del grupo. Te muestra cuál se elimina y cuál se conserva y el antes y el después de las unidades; esas unidades vuelven a la custodia como pendientes. Si es legítimo (dos entregas iguales de verdad), no pulses nada. Sale desactivado si la custodia además tiene las entregadas descuadradas.",
     "Entregadas que no cuadran: si el contador marca MÁS unidades que las entregas registradas y esas unidades sí se entregaron, usa ➕ Registrar entrega que falta (solo en ordenador): indica la fecha real, el operario y el albarán de salida, y crea esa entrega sin cambiar el stock. Si en cambio el contador es el que está mal, usa 🔧 Reparar.",
     "Entregadas que no cuadran: botón 🔧 Reparar (solo en ordenador). Muestra el antes y el después y pide confirmación; deja las entregadas igual a la suma de sus entregas y préstamos sin saldar. Sale desactivado, con el motivo, si no hay entregas ni préstamos que lo respalden (datos antiguos de Excel) o si la suma supera las unidades de la custodia.",
     "Entregas o préstamos sin custodia: botón 🗑️ Eliminar (solo en ordenador, con confirmación). No afecta al stock, porque esa custodia ya no existe; se puede dejar como constancia o eliminar si no hace falta.",
@@ -4118,7 +4144,7 @@ function PanelAyuda({ onClose }) {
                 <LogoAD size={60} color="var(--accent)" />
               </div>
               <div style={{textAlign:'center'}}>
-                <div className="about-version">v8.17.0</div>
+                <div className="about-version">v8.18.0</div>
                 <div className="about-line">Gestor de Stocks y Custodias</div>
                 <div className="about-line">Recambios Ibiza S.A. · AD Parts Distribución</div>
               </div>
@@ -4500,6 +4526,7 @@ function MainApp({ onLogout, userEmail }) {
   const [editEntregaTarget, setEditEntregaTarget] = useState(null);
   const [deleteTarget, setDeleteTarget] = useState(null);
   const [bloqueoTarget, setBloqueoTarget] = useState(null);     // custodia que no se puede eliminar (y por qué)
+  const [repetidaTarget, setRepetidaTarget] = useState(null);   // hallazgo "entregas repetidas" cuya más reciente se elimina
   const [faltaTarget, setFaltaTarget] = useState(null);       // hallazgo al que se le registra la entrega que falta
   const [repararTarget, setRepararTarget] = useState(null);   // hallazgo "entregadas que no cuadran" a reparar
   const [huerfanaTarget, setHuerfanaTarget] = useState(null);   // entrega/préstamo sin custodia a eliminar
@@ -4707,6 +4734,29 @@ function MainApp({ onLogout, userEmail }) {
     setData({ ...fresh, custodias: fresh.custodias.map(x => x.id === custodiaId ? { ...x, udsEntregadas: plan.esperado } : x) });
   }, "No se pudo reparar. Inténtalo de nuevo.");
 
+  // Reparar "posibles entregas repetidas": elimina la más reciente del grupo y devuelve sus unidades a la custodia.
+  // Todo se recalcula con los datos de la base de datos en el momento de confirmar, no con los de la pantalla.
+  const handleRepararRepetida = ({ entregaId, custodiaId }) => {
+    if (savingRef.current) return;   // ya se está guardando (p. ej. doble clic): se ignora el clic sobrante
+    return persistGuard(async () => {
+      const fresh = await loadData();
+      setRepetidaTarget(null);
+      const e = fresh.entregas.find(x => x.id === entregaId);
+      const c = fresh.custodias.find(x => x.id === custodiaId);
+      if (!e || !c) { setData(fresh); alert("Esa entrega o su custodia ya no existen, así que no se ha eliminado nada."); return; }
+      const grupo = fresh.entregas.filter(x => claveEntregaRepetida(x) === claveEntregaRepetida(e)).sort(porRecenciaEntrega);
+      if (grupo.length < 2) { setData(fresh); alert("Ya no hay entregas repetidas (alguien lo ha corregido). No se ha eliminado nada."); return; }
+      if (grupo[grupo.length - 1].id !== e.id) { setData(fresh); alert("Las entregas de este grupo han cambiado desde que abriste la ventana. No se ha eliminado nada; revisa el Diagnóstico."); return; }
+      const suma = (lista, f) => (lista || []).filter(x => x.custodiaId === custodiaId && f(x)).reduce((t, x) => t + Number(x.uds || 0), 0);
+      const plan = planReparacionEntregadas(c, suma(fresh.entregas, () => true), suma(fresh.prestamos, p => !p.saldado));
+      if (plan.actual !== plan.esperado) { setData(fresh); alert("Las unidades entregadas de esta custodia no cuadran con sus entregas. No se ha eliminado nada; arréglalo antes en 'Entregadas que no cuadran'."); return; }
+      const nuevas = plan.actual - Number(e.uds);
+      await dbDelete('entregas', e.id);
+      await dbUpdate('custodias', c.id, toRow({ udsEntregadas: nuevas }, CUSTODIA_FIELDS));
+      setData({ ...fresh, entregas: fresh.entregas.filter(x => x.id !== e.id), custodias: fresh.custodias.map(x => x.id === c.id ? { ...x, udsEntregadas: nuevas } : x) });
+    }, "No se pudo eliminar la entrega repetida. Inténtalo de nuevo.");
+  };
+
   // Registra la entrega que falta: crea la fila de la entrega y NO toca udsEntregadas (ya las contaba).
   // Antes de escribir se comprueba con la base de datos que siguen faltando exactamente esas unidades.
   const handleRegistrarFalta = ({ custodiaId, uds, fecha, operario, albaran, notas }) => savingRef.current ? (setFaltaTarget(null), alert("Hay otro guardado en curso. No se ha registrado nada; vuelve a intentarlo en unos segundos.")) : persistGuard(async () => {
@@ -4854,7 +4904,7 @@ function MainApp({ onLogout, userEmail }) {
         <div className="sidebar-footer">
           <div className="krafted">Diseñado por <span>Yakoba Moreno</span></div>
           <div className="krafted" style={{ marginTop: 6 }}>Desarrollado en <span>Claude Code</span></div>
-          <div style={{ marginTop: 10 }}><span className="version-badge">v.8.17.0</span></div>
+          <div style={{ marginTop: 10 }}><span className="version-badge">v.8.18.0</span></div>
         </div>
       </aside>
 
@@ -4913,7 +4963,7 @@ function MainApp({ onLogout, userEmail }) {
         {tab === "entregas"  && <div className="tab-scroll"><TabEntregas data={data} /></div>}
         {tab === "productos" && <div style={{ flex:1, overflow:"hidden", display:"flex", flexDirection:"column" }}><TabProductos data={data} soloLectura={isMobile} onBulkUpdateRef={handleBulkUpdateRef} foco={foco && foco.destino === "productos" ? foco : null} onVolverDiag={volverADiag} /></div>}
         {tab === "historial" && <div style={{ flex:1, overflow:"hidden", display:"flex", flexDirection:"column" }}><Historial data={data} onRevertirEntrega={handleRevertirEntrega} foco={foco && foco.destino === "historial" ? foco : null} onQuitarFoco={() => setFoco(null)} onVolverDiag={volverADiag} /></div>}
-        {tab === "diagnostico" && <div className="tab-scroll"><TabDiagnostico data={data} diag={diag} isMobile={isMobile} onEliminarCustodia={pedirEliminar} onEliminarHuerfana={item => !isMobile && setHuerfanaTarget(item)} onReparar={item => !isMobile && setRepararTarget(item)} onRegistrarFalta={item => !isMobile && setFaltaTarget(item)}
+        {tab === "diagnostico" && <div className="tab-scroll"><TabDiagnostico data={data} diag={diag} isMobile={isMobile} onEliminarCustodia={pedirEliminar} onEliminarHuerfana={item => !isMobile && setHuerfanaTarget(item)} onReparar={item => !isMobile && setRepararTarget(item)} onRegistrarFalta={item => !isMobile && setFaltaTarget(item)} onRepararRepetida={item => !isMobile && setRepetidaTarget(item)}
           abiertos={diagAbiertos} setAbiertos={setDiagAbiertos} onIrA={irADesdeDiag} scrollInicial={diagScroll.current} /></div>}
         </div>{/* end main-inner */}
       </main>
@@ -4978,6 +5028,28 @@ function MainApp({ onLogout, userEmail }) {
             </>}
             onConfirm={() => handleReparar(r)}
             onClose={() => setRepararTarget(null)}
+          />
+        );
+      })()}
+      {repetidaTarget && (() => {
+        const r = repetidaTarget.repararRepetida, c = data.custodias.find(x => x.id === r.custodiaId) || {};
+        const pendAntes = r.total - r.actual, pendDespues = pendAntes + r.uds;
+        return (
+          <ModalConfirmar
+            titulo="¿Eliminar la entrega repetida?"
+            tipo="warning"
+            labelConfirm="🔧 Sí, eliminar la más reciente"
+            pie="Esa entrega desaparece del historial. Esta acción no se puede deshacer."
+            mensaje={`${c.cliente} · ${c.referencia} · ${c.producto}`}
+            detalles={<>
+              <div>Se elimina: entrega <b>#{r.numEntrega || "—"}</b> · {r.operario || "—"} · registrada {fmtDateTime(r.createdAt)} · {r.uds} ud.</div>
+              <div>Se conserva: entrega <b>#{r.conservada.numEntrega || "—"}</b> · {r.conservada.operario || "—"} · registrada {fmtDateTime(r.conservada.createdAt)}{r.quedan > 1 ? ` (y otras ${r.quedan - 1})` : ""}</div>
+              <div style={{ marginTop: 8 }}>Entregadas: <b>{r.actual}</b> → <b>{r.actual - r.uds}</b></div>
+              <div>Pendientes en custodia: <b>{pendAntes}</b> → <b>{pendDespues}</b></div>
+              <div style={{ marginTop: 8, color: "#ff8c00" }}>⚠️ Esto aumenta el stock pendiente en {r.uds} ud.: confirma que siguen físicamente en el almacén.</div>
+            </>}
+            onConfirm={() => handleRepararRepetida(r)}
+            onClose={() => setRepetidaTarget(null)}
           />
         );
       })()}
