@@ -652,6 +652,30 @@ function confirmarAvisos(avisos) {
   return window.confirm("⚠️ Revisa antes de continuar:\n\n" + avisos.map(a => "• " + String(a).replace(/\n/g, "\n   ")).join("\n\n") + "\n\n¿Continuar de todas formas?");
 }
 
+// Se entrega de una línea más reciente habiendo stock en otra más antigua del mismo cliente y referencia.
+// nuevas = [{custodia, uds}]; lo que sale de cada línea en esta misma operación se descuenta antes de comparar.
+function avisoLineaMasAntigua(nuevas, todas) {
+  const sale = {};
+  (nuevas || []).forEach(n => { sale[n.custodia.id] = (sale[n.custodia.id] || 0) + Number(n.uds || 0); });
+  const norm = s => String(s || "").trim().toUpperCase();
+  const f10 = s => String(s || "").slice(0, 10);
+  const lineas = [];
+  (nuevas || []).forEach(n => {
+    const c = n.custodia;
+    if (!FECHA_ISO.test(c.fecha || "")) return;
+    const antiguas = (todas || []).filter(x =>
+      x.id !== c.id && !esPedidoP(x) && claveRef(x.referencia) === claveRef(c.referencia) && norm(x.cliente) === norm(c.cliente) &&
+      FECHA_ISO.test(x.fecha || "") &&
+      (f10(x.fecha) < f10(c.fecha) || (f10(x.fecha) === f10(c.fecha) && String(x.createdAt || "") < String(c.createdAt || ""))) &&
+      stockReal(x) - (sale[x.id] || 0) > 0);
+    if (antiguas.length) lineas.push(`${c.referencia}: sale de la línea del albarán ${c.albaran || "—"} (comprada el ${fmt(c.fecha)}), pero queda stock en otra más antigua: ` +
+      antiguas.map(x => `albarán ${x.albaran || "—"} (${fmt(x.fecha)}), ${stockReal(x) - (sale[x.id] || 0)} ud.`).join("; "));
+  });
+  if (!lineas.length) return "";
+  return "Se entrega de una línea más reciente habiendo stock en otra más antigua del mismo cliente y referencia. Lo normal es entregar primero de la más antigua, para que se vaya completando:\n" +
+    lineas.join("\n") + "\nSi es a propósito, continúa; si no, cancela y elige la línea más antigua.";
+}
+
 // Entregas que ya existen iguales (misma custodia, día, unidades y albarán de salida): posible doble registro
 function avisoEntregasRepetidas(nuevas, existentes, custodias) {
   const cust = Object.fromEntries((custodias || []).map(c => [c.id, c]));
@@ -1394,6 +1418,7 @@ function ModalEntrega({ custodia, onClose, onSave, allCustodias, entregas = [] }
     const avisos = [
       avisoEntregaAntesDeCompra(form.fecha, [custodia]),
       avisoEntregasRepetidas([{ custodiaId: custodia.id, fecha: form.fecha, uds, albaran: form.albaran }], entregas, [custodia]),
+      avisoLineaMasAntigua([{ custodia, uds }], allCustodias),
     ].filter(Boolean);
     if (!confirmarAvisos(avisos)) return;
     bloqueo.current = true; setTimeout(() => { bloqueo.current = false; }, 3000);
@@ -1858,6 +1883,7 @@ function ModalNuevaEntrega({ data, onClose, onSave }) {
     const avisos = [
       avisoEntregaAntesDeCompra(fecha, lineasValidas),
       avisoEntregasRepetidas(lineasValidas.map(c => ({ custodiaId: c.id, fecha, uds: Number(cantidades[c.id]), albaran: albaranSalida })), data.entregas, data.custodias),
+      avisoLineaMasAntigua(lineasValidas.map(c => ({ custodia: c, uds: Number(cantidades[c.id]) })), data.custodias),
     ].filter(Boolean);
     if (!confirmarAvisos(avisos)) return;
     bloqueo.current = true; setTimeout(() => { bloqueo.current = false; }, 3000);
@@ -4383,6 +4409,9 @@ function TabDiagnostico({ data, diag, isMobile, onEliminarCustodia, onEliminarHu
 
 // ─── PANEL AYUDA ─────────────────────────────────────────────────────────────
 const CHANGELOG = [
+  { v:"v8.27.0", d:"Diciembre 2026", items:[
+    "Al registrar una entrega (Registrar entrega o Nueva entrega) sale un aviso si se saca de una línea más reciente habiendo stock en otra más antigua del mismo cliente y la misma referencia. Indica de cuál sale y en cuál queda stock, con su albarán, fecha de compra y unidades, y deja continuar o cancelar. Así las líneas antiguas se van completando primero y desaparecen de las listas. Si en la misma entrega sacas también de la línea antigua lo que le queda, no avisa. Los pedidos «P» no cuentan, porque no tienen stock",
+  ]},
   { v:"v8.26.0", d:"Diciembre 2026", items:[
     "Nueva pestaña 📦 Pedidos, debajo de Entregas, con todos los pedidos «P» pendientes de albarán. Una línea por pedido y cliente: nº de pedido resaltado, cliente, líneas, unidades, fecha en que se apuntó y los días que lleva esperando (en naranja a partir de 30). Al pulsar un pedido se despliegan sus líneas. Arriba, el total de pedidos y de unidades previstas. Filtros por cliente y por referencia que se suman. Junto al nombre de la pestaña sale el número de pedidos pendientes",
     "Cada pedido tiene 🔖 Asignar albarán (solo en ordenador). Los que llevan más de 30 días tienen también ⏰ Posponer aviso, y si están pospuestos se ve hasta qué día y hay un botón ↩ Volver a avisar. En el móvil la pestaña es solo de consulta",
@@ -4774,6 +4803,7 @@ const MANUAL_SECTIONS = [
     "Se pide confirmación si el albarán está vacío, no tiene 6 cifras (ni P + cifras), ya existe con otro cliente (un albarán es de un solo cliente) o se parece a otro albarán del mismo cliente y fecha (por si es una errata de un dígito).",
     "Fecha de compra: no se puede guardar con un año imposible (menor de 2000) ni en el futuro. Si es de hace más de un año, pregunta si es correcta.",
     "Entregas: aviso si la fecha es anterior a la compra de la custodia, o si ya existe una entrega igual (misma custodia, día, unidades y albarán de salida). Si es una entrega distinta, se puede continuar.",
+    "Entregas: aviso si se entrega de una línea más reciente habiendo stock en otra más antigua del mismo cliente y referencia (lo normal es entregar primero de la más antigua, para que se vaya completando). Se puede continuar si es a propósito.",
     "Al editar una custodia solo se comprueba lo que has cambiado.",
   ]},
   { t:"Diagnóstico", b:[
@@ -4863,7 +4893,7 @@ function PanelAyuda({ onClose }) {
                 <LogoAD size={60} color="var(--accent)" />
               </div>
               <div style={{textAlign:'center'}}>
-                <div className="about-version">v8.26.0</div>
+                <div className="about-version">v8.27.0</div>
                 <div className="about-line">Gestor de Stocks y Custodias</div>
                 <div className="about-line">Recambios Ibiza S.A. · AD Parts Distribución</div>
               </div>
@@ -5724,7 +5754,7 @@ function MainApp({ onLogout, userEmail }) {
         <div className="sidebar-footer">
           <div className="krafted">Diseñado por <span>Yakoba Moreno</span></div>
           <div className="krafted" style={{ marginTop: 6 }}>Desarrollado en <span>Claude Code</span></div>
-          <div style={{ marginTop: 10 }}><span className="version-badge">v.8.26.0</span></div>
+          <div style={{ marginTop: 10 }}><span className="version-badge">v.8.27.0</span></div>
         </div>
       </aside>
 
