@@ -1408,6 +1408,7 @@ function ModalEntrega({ custodia, onClose, onSave, allCustodias, entregas = [] }
   const [form, setForm] = useState({ uds: "", albaran: "", operario: "", notas: "", fecha: new Date().toISOString().split("T")[0] });
   const set = (k, v) => setForm(f => ({ ...f, [k]: typeof v === "string" ? v.toUpperCase() : v }));
   const bloqueo = useRef(false);   // candado contra doble clic
+  const avisoAntigua = Number(form.uds) > 0 ? avisoLineaMasAntigua([{ custodia, uds: Number(form.uds) }], allCustodias) : "";
 
   const handleSave = () => {
     if (bloqueo.current) return;
@@ -1436,6 +1437,7 @@ function ModalEntrega({ custodia, onClose, onSave, allCustodias, entregas = [] }
           Cliente: <strong>{custodia.cliente}</strong> · {custodia.referencia} · {custodia.producto}<br />
           Disponibles: <strong>{pendientes} ud.</strong> de {custodia.udsTotales} · Almacén: {custodia.almacen}
         </div>
+        {avisoAntigua && <div className="alert alert-warn" style={{ marginBottom: 20, whiteSpace: "pre-line" }}>⚠️ {avisoAntigua}</div>}
         <div className="form-grid">
           <div className="form-group">
             <label>Fecha de entrega</label>
@@ -1862,9 +1864,10 @@ function ModalNuevaEntrega({ data, onClose, onSave }) {
   )].sort();
 
   // Custodias activas del cliente seleccionado
+  // (de la más antigua a la más reciente: lo normal es entregar primero de la de arriba)
   const custodiasCliente = data.custodias.filter(
     c => c.cliente === clienteSeleccionado && stockReal(c) > 0
-  );
+  ).sort((a, b) => String(a.fecha || "").localeCompare(String(b.fecha || "")) || String(a.createdAt || "").localeCompare(String(b.createdAt || "")));
 
   const setCantidad = (id, val) => setCantidades(prev => ({ ...prev, [id]: val }));
 
@@ -1875,6 +1878,8 @@ function ModalNuevaEntrega({ data, onClose, onSave }) {
   });
 
   const totalUds = lineasValidas.reduce((s, c) => s + Number(cantidades[c.id]), 0);
+  // Aviso en pantalla (se ve en cuanto eliges las unidades): se entrega de una línea más reciente habiendo stock en otra más antigua
+  const avisoAntigua = avisoLineaMasAntigua(lineasValidas.map(c => ({ custodia: c, uds: Number(cantidades[c.id]) })), data.custodias);
 
   const handleConfirm = () => {
     if (bloqueo.current) return;
@@ -1980,7 +1985,10 @@ function ModalNuevaEntrega({ data, onClose, onSave }) {
                         <td style={{ padding: "10px 12px", borderBottom: "1px solid var(--border)" }}>
                           <span style={{fontFamily:"var(--mono,monospace)",fontWeight:700,color:"var(--green)"}}>{c.referencia}</span>
                         </td>
-                        <td style={{ padding: "10px 12px", borderBottom: "1px solid var(--border)", maxWidth: 200, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{c.producto}</td>
+                        <td style={{ padding: "10px 12px", borderBottom: "1px solid var(--border)", maxWidth: 200, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+                          {c.producto}
+                          <div style={{ fontSize: fs(10), color: "var(--text-dim)", marginTop: 2 }}>albarán {c.albaran || "—"} · comprada el {fmt(c.fecha)}</div>
+                        </td>
                         <td style={{ padding: "10px 12px", borderBottom: "1px solid var(--border)", textAlign: "center", fontWeight: 700, color: dispRestante < 0 ? "#E20613" : dispRestante === 0 ? "var(--text-faint)" : "var(--green)", animation: dispRestante < 0 ? "blink-red 1s ease-in-out infinite" : "none", transition: "color 0.2s" }}>{dispRestante}</td>
                         <td style={{ padding: "6px 12px", borderBottom: "1px solid var(--border)", textAlign: "center" }}>
                           <input
@@ -2008,6 +2016,7 @@ function ModalNuevaEntrega({ data, onClose, onSave }) {
                 ✓ <strong style={{color:"var(--green)"}}>{lineasValidas.length} producto{lineasValidas.length !== 1 ? "s" : ""}</strong> seleccionado{lineasValidas.length !== 1 ? "s" : ""} · <strong style={{color:"var(--green)"}}>{totalUds} unidades</strong> en total
               </div>
             )}
+            {avisoAntigua && <div className="alert alert-warn" style={{ marginBottom: 14, whiteSpace: "pre-line" }}>⚠️ {avisoAntigua}</div>}
             <div className="form-actions">
               <button className="btn btn-ghost" onClick={() => setStep(1)}>← Volver</button>
               <button className="btn btn-green" onClick={() => setStep(3)} disabled={lineasValidas.length === 0}
@@ -2036,6 +2045,7 @@ function ModalNuevaEntrega({ data, onClose, onSave }) {
                 <span style={{ color: "var(--green)" }}>{totalUds} unidades</span>
               </div>
             </div>
+            {avisoAntigua && <div className="alert alert-warn" style={{ marginBottom: 14, whiteSpace: "pre-line" }}>⚠️ {avisoAntigua}</div>}
             <div className="form-grid">
               <div className="form-group">
                 <label>Fecha de entrega</label>
@@ -4409,6 +4419,10 @@ function TabDiagnostico({ data, diag, isMobile, onEliminarCustodia, onEliminarHu
 
 // ─── PANEL AYUDA ─────────────────────────────────────────────────────────────
 const CHANGELOG = [
+  { v:"v8.27.1", d:"Diciembre 2026", items:[
+    "El aviso de «hay stock en una línea más antigua» ahora se ve en pantalla en cuanto eliges las unidades, tanto en Nueva entrega (pasos 2 y 3) como en Registrar entrega, además del cuadro de confirmación al final. Antes solo salía al pulsar el último botón y era fácil no verlo",
+    "Nueva entrega: cuando un cliente tiene varias líneas de la misma referencia, ahora se distinguen porque debajo del producto sale el albarán y la fecha de compra, y se ordenan de la más antigua a la más reciente",
+  ]},
   { v:"v8.27.0", d:"Diciembre 2026", items:[
     "Al registrar una entrega (Registrar entrega o Nueva entrega) sale un aviso si se saca de una línea más reciente habiendo stock en otra más antigua del mismo cliente y la misma referencia. Indica de cuál sale y en cuál queda stock, con su albarán, fecha de compra y unidades, y deja continuar o cancelar. Así las líneas antiguas se van completando primero y desaparecen de las listas. Si en la misma entrega sacas también de la línea antigua lo que le queda, no avisa. Los pedidos «P» no cuentan, porque no tienen stock",
   ]},
@@ -4893,7 +4907,7 @@ function PanelAyuda({ onClose }) {
                 <LogoAD size={60} color="var(--accent)" />
               </div>
               <div style={{textAlign:'center'}}>
-                <div className="about-version">v8.27.0</div>
+                <div className="about-version">v8.27.1</div>
                 <div className="about-line">Gestor de Stocks y Custodias</div>
                 <div className="about-line">Recambios Ibiza S.A. · AD Parts Distribución</div>
               </div>
@@ -5754,7 +5768,7 @@ function MainApp({ onLogout, userEmail }) {
         <div className="sidebar-footer">
           <div className="krafted">Diseñado por <span>Yakoba Moreno</span></div>
           <div className="krafted" style={{ marginTop: 6 }}>Desarrollado en <span>Claude Code</span></div>
-          <div style={{ marginTop: 10 }}><span className="version-badge">v.8.27.0</span></div>
+          <div style={{ marginTop: 10 }}><span className="version-badge">v.8.27.1</span></div>
         </div>
       </aside>
 
